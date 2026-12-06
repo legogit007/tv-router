@@ -9,7 +9,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 | Tool | Version |
 |---|---|
 | Go | the `toolchain` in `golib/go.mod` (newer Go downloads it itself) |
-| JDK | 21; Android Studio's bundled JDK works |
+| JDK | A JDK in `JAVA_HOME` or on your `PATH` starts the Gradle wrapper (Android Studio's bundled JDK does). Gradle itself runs on Eclipse Temurin 21, as set in `android/gradle/gradle-daemon-jvm.properties`, and downloads it into `~/.gradle/jdks` if it isn't installed |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
 | gomobile and gobind | `go install tool` from `golib/` (the `tool` entries in `go.mod`, at the version pinned there), then `gomobile init` |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
