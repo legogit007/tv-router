@@ -213,3 +213,32 @@ read.
 - Send from phone: the page opens on the phone without a certificate warning;
   the TV asks before importing, with focus on Don't import; leaving the screen
   closes the port.
+
+## 8. Publish a release
+
+Releases go on GitHub Releases: a `vX.Y.Z` tag on `main`, the signed APK and a
+`SHA256SUMS` file. The notes are that version's section of `CHANGELOG.md`, plus
+the APK's SHA-256 and the signing certificate's SHA-256. The APK is signed on
+your Mac, so the key never goes to GitHub.
+
+1. Bump `versionCode` and `versionName` in `android/app/build.gradle.kts`, and
+   move the changes under `[Unreleased]` in `CHANGELOG.md` to a new
+   `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom.
+2. Merge that to `main`, pull, and build the release APK from it (sections 1–3).
+3. Run the script. It checks that `main` matches GitHub, the build is that
+   version and isn't older than the last commit, the APK has one non-debug
+   signer, the certificate matches the previous release's, and 16 KB
+   alignment. It asks before it tags and uploads a draft, and again before it
+   publishes:
+
+```bash
+scripts/release.sh
+```
+
+Turn on release immutability once, in the repository's Settings › Releases
+(**Enable release immutability**). It applies to releases published after that:
+their tag can't be moved or deleted and their files can't be changed. Only the
+title and notes can be edited, so a mistake means a new version.
+
+The latest release is always at
+`https://github.com/legogit007/tv-router/releases/latest`.
