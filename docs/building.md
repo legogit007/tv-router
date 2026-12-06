@@ -72,6 +72,13 @@ review the diff:
 cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest
 ```
 
+Gradle records only what it reads on your machine. To start the file over
+(Gradle's "Cleaning up the verification file"), regenerate with an empty
+`GRADLE_USER_HOME`, as CI starts, or BOM and parent POM files are left out.
+`aapt2` is downloaded per operating system, so a fresh file has only your
+system's jar: add the `-linux.jar` (CI) and `-windows.jar` checksums from
+Google Maven by hand.
+
 `./gradlew assembleDebug -Pe2e` builds a debug copy with its own application
 id (`….e2e`), so it installs next to a release build for testing.
 
