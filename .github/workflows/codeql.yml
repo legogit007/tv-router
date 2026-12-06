@@ -69,7 +69,7 @@ jobs:
         working-directory: golib
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          go install tool
           gomobile init
           mkdir -p ../android/app/libs
           gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \

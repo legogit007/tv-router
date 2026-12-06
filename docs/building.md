@@ -11,7 +11,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 | Go | the `toolchain` in `golib/go.mod` (newer Go downloads it itself) |
 | JDK | 21; Android Studio's bundled JDK works |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
-| gomobile and gobind | `go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind` from `golib/` (the version pinned in `go.mod`), then `gomobile init` |
+| gomobile and gobind | `go install tool` from `golib/` (the `tool` entries in `go.mod`, at the version pinned there), then `gomobile init` |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
 
 The environment, with Android Studio's default paths on macOS (adjust for your

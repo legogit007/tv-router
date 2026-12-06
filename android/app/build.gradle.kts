@@ -109,4 +109,17 @@ dependencies {
     // AGP's local tests use by default. No Android framework is needed: the
     // tested code is plain Kotlin and java.io.
     testImplementation("junit:junit:4.13.2")
+
+    // Android Lint runs from its own classpath (androidLintTool), which brings in
+    // some of the same advisory-affected libraries as AGP. Same fixed versions
+    // and reasons as the buildscript constraints in ../build.gradle.kts. Lint runs
+    // only at build time; none of this is packaged in the app.
+    constraints {
+        add("androidLintTool", "com.google.guava:guava:33.8.0-jre")
+        add("androidLintTool", "org.apache.commons:commons-lang3:3.22.0")
+        add("androidLintTool", "org.apache.httpcomponents:httpmime:4.5.14")
+        listOf("bcprov", "bcpkix", "bcutil").forEach { module ->
+            add("androidLintTool", "org.bouncycastle:$module-jdk18on:1.87")
+        }
+    }
 }
