@@ -100,8 +100,9 @@ id (`….e2e`), so it installs next to a release build for testing.
 - `aapt2 dump badging` shows no `application-debuggable`.
 - The only exported components are the launcher activity, `RouterVpnService`
   (guarded by `BIND_VPN_SERVICE`), `BootReceiver`, `ImportProvider` (shell or
-  root only) and androidx's `ProfileInstallReceiver` (guarded by
-  `android.permission.DUMP`).
+  root only), `AdJumpService` (a notification listener, guarded by
+  `BIND_NOTIFICATION_LISTENER_SERVICE`) and androidx's `ProfileInstallReceiver`
+  (guarded by `android.permission.DUMP`).
 - `versionCode` and `versionName` in `android/app/build.gradle.kts` are raised.
 
 ## 4. Sign

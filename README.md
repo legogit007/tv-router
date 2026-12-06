@@ -63,14 +63,29 @@ the D-pad. Designed around Google's TV design guidelines.
 
 ## Install
 
-Signed APKs are published on [Releases](https://github.com/legogit007/tv-router/releases).
-Sideload one with `adb install` or a file manager on the TV. Until the first
-release is out, [build it from source](docs/building.md).
+Download the APK from the [latest release](https://github.com/legogit007/tv-router/releases/latest)
+and sideload it with `adb install` or a file manager on the TV. Or
+[build it from source](docs/building.md).
 
 > [!IMPORTANT]
-> Only install TV Router from this repository's Releases. Each release lists the
-> SHA-256 of the APK and of its signing certificate. Builds from APK mirror
-> sites aren't ours and may have been changed.
+> Only install TV Router from this repository's Releases. Builds from APK mirror
+> sites aren't ours and may have been changed. Every release is signed with the
+> same key, whose certificate SHA-256 is:
+>
+> `06429726bc4c24beec2c38cf47051ebd98cd500de1f9875c0454a0a2f88d068d`
+
+To check a download, compare the certificate with `apksigner` (Android SDK
+build-tools), and check the file against the release with the
+[GitHub CLI](https://cli.github.com). Releases are immutable: their files can't
+be changed after publishing.
+
+```bash
+apksigner verify --print-certs tv-router-X.Y.Z.apk
+```
+
+```bash
+gh release verify-asset vX.Y.Z tv-router-X.Y.Z.apk -R legogit007/tv-router
+```
 
 Needs Android TV or Google TV on Android 10 or later. Tested on a Google TV
 Streamer.
