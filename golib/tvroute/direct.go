@@ -1,0 +1,566 @@
+package tvroute
+
+// Direct exit: ad and tracker blocking for apps that have no country.
+//
+// Such an app is put in the VPN's allowed list like a routed app, so its
+// packets reach the router and pass through the same filter (adblock.go),
+// but its UID maps to DirectExit instead of a country. The direct exit is
+// a gVisor user-space TCP/IP stack (the one wireguard-go's tun/netstack
+// uses) that ends each of the app's TCP and UDP flows and opens it again
+// with an ordinary socket of this process. TV Router is never in its own
+// VPN's allowed list, so those sockets use the TV's normal connection
+// ("un-added applications will use networking as if the VPN wasn't
+// running", VpnService.Builder reference).
+//
+// What the direct exit opens:
+//   - public (global unicast, non-private) addresses, on any port;
+//   - DNS (port 53): the VPN DNS address goes to the normal network's
+//     first DNS server, and DNS sent straight to one of those servers is
+//     allowed even when it is a home-network address. Android 17's local
+//     network protection exempts port 53 to the device's DNS server
+//     (developer.android.com/privacy-and-security/local-network-permission).
+//
+// Everything else (home-network, carrier-grade NAT, link-local, loopback,
+// multicast, reserved; see isPublic) is refused, as for routed apps: a
+// filtered app would otherwise reach the home network through TV Router's
+// sockets. "Local network access" (LocalNetwork.kt) is the way to reach
+// devices at home; it takes that traffic out of the VPN.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
+)
+
+// DirectExit is the direct exit's name in SetUidMap ("uid=DIRECT"). It can't
+// clash with a country, which is always two letters.
+const DirectExit = "DIRECT"
+
+// The direct exit's own addresses, the counterpart of a WireGuard config's
+// Address and DNS lines. Private ranges next to the TUN's (router.go).
+var (
+	directAddr4 = netip.MustParseAddr("10.111.1.2")
+	directAddr6 = netip.MustParseAddr("fd00:6d31:7476:1::2")
+	directDNS4  = netip.MustParseAddr("10.111.1.53") // stands for the normal network's DNS server
+)
+
+const (
+	// The stack's link MTU. Packets from apps are never larger than the
+	// VPN interface's MTU, and a large link MTU lets a big UDP answer
+	// (DNS over 1500 bytes) go back to the app whole: the router drops IP
+	// fragments (packet.go).
+	directMTU = 65535
+
+	// Open connections at most (TCP and UDP together). Each one holds an
+	// OS socket and two copy buffers, so this bounds both file descriptors
+	// and memory; a TV app uses a few dozen.
+	maxDirectConns = 1024
+
+	directDialWait  = 10 * time.Second
+	directUDPIdle   = 60 * time.Second
+	directDNSIdle   = 10 * time.Second
+	directTCPQueued = 512 // TCP handshakes in progress (tcp.NewForwarder maxInFlight)
+	directUDPBuf    = 65535
+)
+
+// directOpts holds what the tests replace; SetDirect uses the defaults.
+type directOpts struct {
+	dnsPort uint16
+	allow   func(netip.Addr) bool
+	dial    func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+func defaultDirectOpts() directOpts {
+	var d net.Dialer // Go's default TCP keep-alive (15 s)
+	return directOpts{dnsPort: 53, allow: isPublic, dial: d.DialContext}
+}
+
+// notInternet lists IPv4 ranges that netip's IsGlobalUnicast/IsPrivate
+// still accept but that are not ordinary internet hosts (IANA IPv4
+// Special-Purpose Address Registry, RFC 6890). Shared address space is the
+// ISP's carrier-grade NAT side: refusing it keeps filtered apps away from
+// devices behind the same ISP NAT, as for the home network.
+var notInternet = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),     // "this network" (RFC 791, RFC 1122 §3.2.1.3)
+	netip.MustParsePrefix("100.64.0.0/10"), // shared address space, carrier-grade NAT (RFC 6598)
+	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking (RFC 2544)
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved (RFC 1112 §4)
+}
+
+// nat64 is the NAT64 well-known prefix (RFC 6052 §2.1). It carries an IPv4
+// address in its last 32 bits; RFC 6052 §3.1 forbids it for private
+// addresses, and that IPv4 address is checked like any other here.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// isPublic: a unicast internet address (not home-network, carrier-grade
+// NAT, link-local, loopback, multicast, unspecified, broadcast or reserved).
+func isPublic(a netip.Addr) bool {
+	a = a.Unmap()
+	if a.Is6() && nat64.Contains(a) {
+		b := a.As16()
+		return isPublic(netip.AddrFrom4([4]byte(b[12:])))
+	}
+	if !a.IsGlobalUnicast() || a.IsPrivate() {
+		return false
+	}
+	for _, p := range notInternet {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetDirect starts the direct exit, or updates it when it runs.
+// dnsServers lists the normal network's DNS servers in Android's order
+// (LinkProperties.getDnsServers), separated by commas; ipv6 says whether
+// the normal network has IPv6 internet. Without it, apps on the direct exit
+// are told there is no IPv6, as for a country without IPv6.
+//
+// A change of DNS servers applies to new lookups at once. A change of ipv6
+// replaces the exit: open connections through it end, and apps reconnect.
+func (r *Router) SetDirect(dnsServers string, ipv6 bool) (err error) {
+	defer recoverTo(&err)
+	dns, err := parseDNSServers(dnsServers)
+	if err != nil {
+		return err
+	}
+	return r.setDirect(dns, ipv6, defaultDirectOpts())
+}
+
+func (r *Router) setDirect(dns []netip.Addr, ipv6 bool, opts directOpts) error {
+	r.mu.Lock()
+	if old := r.tuns[DirectExit]; old != nil && old.addr6.IsValid() == ipv6 {
+		old.direct.setDNS(dns)
+		r.mu.Unlock()
+		r.logf("[%s] DNS servers updated: %s", DirectExit, joinAddrs(dns))
+		return nil
+	}
+	r.mu.Unlock()
+
+	t := &tunnel{country: DirectExit, addr4: directAddr4, dns4: directDNS4}
+	if ipv6 {
+		t.addr6 = directAddr6
+	}
+	t.pipe = newPipeTUN(directMTU, func(b []byte) { r.fromTunnel(t, b) })
+	d, err := newDirectNet(t.pipe, dns, opts, r.logf)
+	if err != nil {
+		_ = t.pipe.Close() // nothing reads it yet
+		return err
+	}
+	t.direct = d
+
+	r.mu.Lock()
+	old := r.tuns[DirectExit]
+	r.tuns[DirectExit] = t
+	if old != nil {
+		// Their state lives in the old stack; the next packet starts a
+		// fresh flow through the new one.
+		for k, f := range r.flows {
+			if f.t == old {
+				delete(r.flows, k)
+			}
+		}
+	}
+	r.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
+	v6 := "no"
+	if ipv6 {
+		v6 = "yes"
+	}
+	r.logf("[%s] direct exit up: normal connection, IPv6 %s, DNS %s", DirectExit, v6, joinAddrs(dns))
+	return nil
+}
+
+// RemoveDirect stops the direct exit and forgets the apps mapped to it, so
+// their packets are dropped until they leave the VPN. Does nothing when it
+// isn't running.
+func (r *Router) RemoveDirect() {
+	defer func() { _ = recover() }()
+	r.removeTunnel(DirectExit)
+}
+
+func parseDNSServers(s string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for f := range strings.SplitSeq(s, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(f) // keeps an IPv6 zone such as %wlan0
+		if err != nil {
+			return nil, fmt.Errorf("bad DNS server %q", f)
+		}
+		a = a.Unmap()
+		if a.IsUnspecified() || a.IsMulticast() {
+			return nil, fmt.Errorf("bad DNS server %q", f)
+		}
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the normal network has no DNS server")
+	}
+	return out, nil
+}
+
+func joinAddrs(as []netip.Addr) string {
+	s := make([]string, len(as))
+	for i, a := range as {
+		s[i] = a.String()
+	}
+	return strings.Join(s, ", ")
+}
+
+// directNet is one direct exit: a gVisor stack fed from the tunnel's pipe.
+type directNet struct {
+	st     *stack.Stack
+	ep     *channel.Endpoint
+	pipe   *pipeTUN
+	opts   directOpts
+	dns    atomic.Pointer[[]netip.Addr]
+	ctx    context.Context // cancelled by close: ends dials and the pumps
+	cancel context.CancelFunc
+	pumps  sync.WaitGroup // the two packet pumps
+	flows  sync.WaitGroup // one per open connection
+
+	active     atomic.Int64 // connections open or being opened
+	refused    atomic.Int64 // flows refused: destination not allowed or limit reached
+	dialed     atomic.Int64 // connections opened on the normal network
+	dialFailed atomic.Int64 // connections the normal network refused or didn't answer
+	logf       func(format string, a ...any)
+
+	mu     sync.Mutex
+	conns  map[io.Closer]struct{} // closed by close
+	closed bool
+}
+
+func newDirectNet(p *pipeTUN, dns []netip.Addr, opts directOpts, logf func(string, ...any)) (*directNet, error) {
+	st := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
+	})
+	ep := channel.New(512, directMTU, "")
+	fail := func(step string, e tcpip.Error) (*directNet, error) {
+		st.Close()
+		ep.Close()
+		st.Wait()
+		return nil, fmt.Errorf("direct exit: %s: %s", step, e)
+	}
+	if e := st.CreateNIC(1, ep); e != nil {
+		return fail("create NIC", e)
+	}
+	// Accept packets to any address and answer from it: the stack stands in
+	// for every server the app talks to.
+	if e := st.SetPromiscuousMode(1, true); e != nil {
+		return fail("promiscuous mode", e)
+	}
+	if e := st.SetSpoofing(1, true); e != nil {
+		return fail("spoofing", e)
+	}
+	st.SetRouteTable([]tcpip.Route{
+		{Destination: header.IPv4EmptySubnet, NIC: 1},
+		{Destination: header.IPv6EmptySubnet, NIC: 1},
+	})
+	sack := tcpip.TCPSACKEnabled(true)
+	if e := st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); e != nil {
+		return fail("TCP SACK", e)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &directNet{st: st, ep: ep, pipe: p, opts: opts, ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}, logf: logf}
+	d.setDNS(dns)
+	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(st, 0, directTCPQueued, d.onTCP).HandlePacket)
+	st.SetTransportProtocolHandler(udp.ProtocolNumber, udp.NewForwarder(st, d.onUDP).HandlePacket)
+
+	d.pumps.Add(2)
+	go d.toStack()
+	go d.fromStack()
+	return d, nil
+}
+
+func (d *directNet) setDNS(dns []netip.Addr) { d.dns.Store(&dns) }
+
+// toStack hands packets the router sent into the exit to the stack.
+func (d *directNet) toStack() {
+	defer d.pumps.Done()
+	bufs, sizes := [][]byte{make([]byte, directMTU)}, []int{0}
+	for {
+		n, err := d.pipe.Read(bufs, sizes, 0)
+		if err != nil {
+			return // pipe closed
+		}
+		if n == 0 || sizes[0] == 0 {
+			continue
+		}
+		b := bufs[0][:sizes[0]]
+		proto := header.IPv4ProtocolNumber
+		if b[0]>>4 == 6 {
+			proto = header.IPv6ProtocolNumber
+		}
+		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(slices.Clone(b))})
+		d.ep.InjectInbound(proto, pkb)
+		pkb.DecRef()
+	}
+}
+
+// fromStack hands the stack's packets (the "servers'" answers) to the router.
+func (d *directNet) fromStack() {
+	defer d.pumps.Done()
+	for {
+		pkb := d.ep.ReadContext(d.ctx)
+		if pkb == nil {
+			return // closed
+		}
+		v := pkb.ToView()
+		b := slices.Clone(v.AsSlice())
+		v.Release()
+		pkb.DecRef()
+		_, _ = d.pipe.Write([][]byte{b}, 0) // fails only once the pipe is closed
+	}
+}
+
+// dest returns where a flow to addr:port goes on the normal network, or
+// false when it is refused.
+func (d *directNet) dest(addr tcpip.Address, port uint16) (netip.AddrPort, bool) {
+	a, ok := netip.AddrFromSlice(addr.AsSlice())
+	if !ok {
+		return netip.AddrPort{}, false
+	}
+	a = a.Unmap()
+	servers := *d.dns.Load()
+	switch {
+	case a == directDNS4 && port == 53:
+		return netip.AddrPortFrom(servers[0], d.opts.dnsPort), true
+	case a == directDNS4:
+		// unreachable: the router refuses other ports to the VPN DNS address
+	case d.opts.allow(a):
+		return netip.AddrPortFrom(a, port), true
+	case port == 53 && slices.ContainsFunc(servers, func(s netip.Addr) bool { return s.WithZone("") == a }):
+		return netip.AddrPortFrom(a, d.opts.dnsPort), true
+	}
+	d.refused.Add(1)
+	return netip.AddrPort{}, false
+}
+
+// reserve counts a new connection, or refuses it at the limit.
+func (d *directNet) reserve() bool {
+	if d.active.Add(1) > maxDirectConns {
+		d.active.Add(-1)
+		d.refused.Add(1)
+		return false
+	}
+	return true
+}
+
+func (d *directNet) release() { d.active.Add(-1) }
+
+// track registers c to be closed by close; false (and c closed) once closing.
+func (d *directNet) track(c io.Closer) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		_ = c.Close()
+		return false
+	}
+	d.conns[c] = struct{}{}
+	return true
+}
+
+func (d *directNet) untrack(c io.Closer) {
+	d.mu.Lock()
+	delete(d.conns, c)
+	d.mu.Unlock()
+	_ = c.Close()
+}
+
+func (d *directNet) onTCP(req *tcp.ForwarderRequest) {
+	id := req.ID()
+	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
+	if !ok || !d.reserve() {
+		req.Complete(true) // RST: what a closed port looks like
+		return
+	}
+	d.flows.Add(1)
+	go func() {
+		defer d.flows.Done()
+		defer d.release()
+		// The app's SYN is answered only once the server accepted, so a
+		// refused or unreachable server looks the same to the app.
+		ctx, cancel := context.WithTimeout(d.ctx, directDialWait)
+		out, err := d.opts.dial(ctx, "tcp", dst.String())
+		cancel()
+		if err != nil {
+			d.dialError("tcp", dst, err)
+			req.Complete(true)
+			return
+		}
+		d.dialed.Add(1)
+		var wq waiter.Queue
+		ep, e := req.CreateEndpoint(&wq)
+		if e != nil {
+			req.Complete(true)
+			_ = out.Close()
+			return
+		}
+		req.Complete(false)
+		ep.SocketOptions().SetKeepAlive(true) // notices an app that went away
+		d.splice(gonet.NewTCPConn(&wq, ep), out)
+	}()
+}
+
+// maxDialErrorsLogged: the first few failures say why; more only add noise.
+const maxDialErrorsLogged = 10
+
+func (d *directNet) dialError(network string, dst netip.AddrPort, err error) {
+	if n := d.dialFailed.Add(1); n <= maxDialErrorsLogged && d.logf != nil && d.ctx.Err() == nil {
+		d.logf("[%s] %s %s failed %d/%d: %v", DirectExit, network, dst, n, maxDialErrorsLogged, err)
+	}
+}
+
+// splice copies both ways until both directions have ended.
+func (d *directNet) splice(in, out net.Conn) {
+	if !d.track(in) {
+		_ = out.Close()
+		return
+	}
+	defer d.untrack(in)
+	if !d.track(out) {
+		return
+	}
+	defer d.untrack(out)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		copyHalf(out, in)
+	}()
+	copyHalf(in, out)
+	<-done
+}
+
+// copyHalf copies src to dst, then passes the end of the stream on (FIN).
+func copyHalf(dst, src net.Conn) {
+	_, _ = io.Copy(dst, src)
+	if c, ok := dst.(interface{ CloseWrite() error }); ok {
+		_ = c.CloseWrite()
+	} else {
+		_ = dst.Close()
+	}
+}
+
+func (d *directNet) onUDP(req *udp.ForwarderRequest) {
+	id := req.ID()
+	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
+	if !ok || !d.reserve() {
+		return // dropped, as by a firewall
+	}
+	var wq waiter.Queue
+	ep, e := req.CreateEndpoint(&wq)
+	if e != nil {
+		d.release()
+		return
+	}
+	in := gonet.NewUDPConn(&wq, ep)
+	idle := directUDPIdle
+	if id.LocalPort == 53 {
+		idle = directDNSIdle
+	}
+	d.flows.Add(1)
+	go func() {
+		defer d.flows.Done()
+		defer d.release()
+		out, err := d.opts.dial(d.ctx, "udp", dst.String())
+		if err != nil {
+			d.dialError("udp", dst, err)
+			_ = in.Close()
+			return
+		}
+		d.dialed.Add(1)
+		d.relayUDP(in, out, idle)
+	}()
+}
+
+// relayUDP passes datagrams both ways until neither way has carried one
+// for idle, or either side fails.
+func (d *directNet) relayUDP(in, out net.Conn, idle time.Duration) {
+	if !d.track(in) {
+		_ = out.Close()
+		return
+	}
+	defer d.untrack(in)
+	if !d.track(out) {
+		return
+	}
+	defer d.untrack(out)
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	pump := func(dst, src net.Conn) {
+		defer func() { _ = in.Close(); _ = out.Close() }() // ends the other way too
+		b := make([]byte, directUDPBuf)
+		for {
+			_ = src.SetReadDeadline(time.Unix(0, last.Load()).Add(idle))
+			n, err := src.Read(b)
+			if err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() && time.Since(time.Unix(0, last.Load())) < idle {
+					continue // the other way was active meanwhile
+				}
+				return
+			}
+			last.Store(time.Now().UnixNano())
+			if _, err := dst.Write(b[:n]); err != nil {
+				return
+			}
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pump(in, out)
+	}()
+	pump(out, in)
+	<-done
+}
+
+// close stops the exit and every connection through it, and waits for them.
+func (d *directNet) close() {
+	d.cancel()
+	_ = d.pipe.Close() // ends toStack; no new flows start after it returns
+	d.mu.Lock()
+	d.closed = true
+	conns := d.conns
+	d.conns = map[io.Closer]struct{}{}
+	d.mu.Unlock()
+	for c := range conns {
+		_ = c.Close()
+	}
+	d.st.Close()
+	d.ep.Close()
+	d.pumps.Wait()
+	d.flows.Wait()
+	d.st.Wait()
+}

@@ -1,0 +1,90 @@
+package io.github.legogit007.tvrouter
+
+import io.github.legogit007.tvrouter.ui.PrivacyUi
+import io.github.legogit007.tvrouter.ui.Speed
+import io.github.legogit007.tvrouter.ui.countryName
+import io.github.legogit007.tvrouter.ui.formatBps
+import io.github.legogit007.tvrouter.ui.formatBytes
+import io.github.legogit007.tvrouter.ui.newestFirst
+import io.github.legogit007.tvrouter.ui.shownDown
+import io.github.legogit007.tvrouter.ui.toReview
+import io.github.legogit007.tvrouter.ui.tzMismatch
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class PureLogicTest {
+    private lateinit var saved: Locale
+
+    @Before fun englishLocale() {
+        saved = Locale.getDefault()
+        Locale.setDefault(Locale.UK)
+    }
+
+    @After fun restoreLocale() {
+        Locale.setDefault(saved)
+    }
+
+    @Test fun countryCodes() {
+        for (ok in listOf("IN", "UK", "nz", " us ")) assertTrue(ok, ConfigStore.checkCountry(ok).length == 2)
+        assertEquals("NZ", ConfigStore.checkCountry(" nz "))
+        for (bad in listOf("", "I", "IND", "1N", "../", "DIRECT", "Ü1")) {
+            assertFalse(bad, ConfigStore.isCountry(bad))
+            try {
+                ConfigStore.checkCountry(bad)
+                throw AssertionError("$bad accepted")
+            } catch (_: IllegalArgumentException) {}
+        }
+    }
+
+    @Test fun ukIsIsoGb() {
+        assertEquals("GB", Privacy.isoRegion("UK"))
+        assertEquals("IN", Privacy.isoRegion("IN"))
+        assertEquals("GB", Privacy.suggestedLanguage("UK").country)
+        assertEquals("en", Privacy.suggestedLanguage("NZ").language)
+    }
+
+    @Test fun countryNames() {
+        assertEquals("New Zealand", countryName("NZ"))
+        assertEquals("India", countryName("IN"))
+    }
+
+    @Test fun speedsAndSizes() {
+        assertEquals("999 bit/s", formatBps(999))
+        assertEquals("480 kbit/s", formatBps(480_000))
+        assertEquals("6.2 Mbit/s", formatBps(6_200_000))
+        assertEquals("800 kB", formatBytes(800_000))
+        assertEquals("35 MB", formatBytes(35_000_000))
+        assertEquals("1.2 GB", formatBytes(1_200_000_000))
+    }
+
+    @Test fun shownDownloadSpeed() {
+        assertNull("no sample yet", (null as Speed?).shownDown())
+        assertNull("below 1 kbit/s isn't shown", Speed(999, 5_000_000, 0, 0).shownDown())
+        assertEquals("1 kbit/s", Speed(1_000, 0, 0, 0).shownDown())
+        assertEquals("6.2 Mbit/s", Speed(6_200_000, 0, 7, 8).shownDown())
+    }
+
+    @Test fun logNewestFirst() {
+        val log = listOf("a", "b", "c")
+        assertEquals(listOf("c", "b", "a"), (0 until 3).map { log.newestFirst(it) })
+        assertEquals("same as asReversed()", log.asReversed().take(2), (0 until 2).map { log.newestFirst(it) })
+        assertEquals("cleared log reads empty, no crash", "", emptyList<String>().newestFirst(0))
+        assertEquals("", log.newestFirst(3))
+    }
+
+    @Test fun timeZoneCheck() {
+        val homeTz = PrivacyUi(tzRegion = "JP")
+        assertFalse("nothing routed: nothing to compare", homeTz.tzMismatch(emptySet()))
+        assertTrue(homeTz.tzMismatch(setOf("UK", "US")))
+        assertFalse(homeTz.tzMismatch(setOf("UK", "JP")))
+        assertFalse("UK counts as GB", PrivacyUi(tzRegion = "GB").tzMismatch(setOf("UK")))
+        assertFalse("unknown region: no warning", PrivacyUi(tzRegion = null).tzMismatch(setOf("UK")))
+        assertEquals(2, PrivacyUi(locationOn = true, tzRegion = "JP").toReview(setOf("UK")))
+    }
+}

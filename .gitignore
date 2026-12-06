@@ -1,0 +1,36 @@
+# OS / editors
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Android / Gradle build outputs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+
+# Built Go library: build it with gomobile (docs/building.md), never commit it
+android/app/libs/*.aar
+android/app/libs/*-sources.jar
+
+# Release artefacts and archives belong in GitHub Releases, not in git
+*.apk
+*.aab
+*.tar.gz
+*.zip
+
+# Signing material and secrets never belong here
+*.jks
+*.keystore
+*.pem
+*.key
+# WireGuard configs hold private keys
+*.conf
+
+# Output of scripts/test-on-tv.sh (one folder per run)
+tv-test-*/
+
+# npm (ESLint/Prettier for the phone page)
+node_modules/

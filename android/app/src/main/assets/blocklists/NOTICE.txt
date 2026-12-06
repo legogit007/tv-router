@@ -1,0 +1,25 @@
+Bundled blocklists (used only to block ads and trackers in apps you route).
+
+hagezi-pro.txt      HaGeZi's Multi PRO, "domains without subdomains" format
+                    (each entry also blocks its subdomains)
+hagezi-doh.txt      HaGeZi's Encrypted DNS servers, same format
+hagezi-doh-ips.txt  HaGeZi's Encrypted DNS server IPv4 addresses (ips/doh.txt),
+                    fetched 2026-11-19 from cdn.jsdelivr.net
+Source:  https://github.com/hagezi/dns-blocklists
+Licence: GNU General Public License v3.0
+         https://github.com/hagezi/dns-blocklists/blob/main/LICENSE
+The HaGeZi files are unmodified copies; the domain lists' headers give
+their version and date.
+
+tv-extras.txt       TV Router's own list: hosts seen on the TV and TV
+                    measurement/attribution services that the HaGeZi list
+                    misses (analytics only).
+tv-doh-ips.txt      TV Router's own list of public encrypted-DNS IPv6
+                    addresses.
+tv-ad-decision.txt  TV Router's own "Trackers and ads" list: ad-decision and
+                    ad-stitching servers, used only for apps set to
+                    "Trackers and ads".
+The tv-* lists are part of TV Router (GPL-3.0-only).
+
+Licence texts for the HaGeZi lists (GPL-3.0) and for the software TV Router
+includes are in assets/licenses/.

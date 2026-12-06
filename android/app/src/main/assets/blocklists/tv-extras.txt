@@ -1,0 +1,35 @@
+# Version: 2026.1120.0000.1
+# TV Router's own list (v2, 2026-11-19). Hosts HaGeZi Multi PRO misses that
+# matter on a TV: seen on the TV, or TV ad-measurement/attribution services.
+# Analytics, measurement and marketing only; nothing here serves the ads or
+# the video. Each line also blocks its subdomains.
+#
+# Seen on the TV (router host tables, 2026-11-19)
+api.segment.io
+segment.io
+lma.npaw.com
+ad.doubleclick.net
+firebaseinappmessaging.googleapis.com
+eligibility-panelresearch.googlevideo.com
+featureassets.org
+#
+# Video analytics (NPAW/Youbora, MediaMelon)
+npaw.com
+youboranqs01.com
+mediamelon.com
+#
+# Ad verification (Pro lists only some subdomains)
+doubleverify.com
+adsafeprotected.com
+#
+# Install / ad attribution SDKs (Pro lists only some subdomains)
+kochava.com
+adjust.com
+appsflyer.com
+#
+# Programmatic ad exchange (Pro lists only some subdomains)
+rubiconproject.com
+#
+# TV viewing-data (ACR) services
+inscape.tv
+tvinteractive.tv

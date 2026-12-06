@@ -1,0 +1,198 @@
+<div align="center">
+
+<img src="branding/readme-hero.jpg" width="860" alt="TV Router: a TV lists four apps. The video app's route leaves for the United Kingdom and the sports app's for Japan; a tracker branching off the video app's route is blocked. The music and news apps' routes join and use the normal connection.">
+
+<p><strong>Give each app on your Android TV its own WireGuard connection, and block the trackers that ride along.</strong></p>
+
+<p>
+  <a href="https://github.com/legogit007/tv-router/releases/latest">Download</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="#set-it-up">Set it up</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="PRIVACY.md">Privacy</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p>
+  <a href="https://github.com/legogit007/tv-router/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/legogit007/tv-router/ci.yml?branch=main&label=CI&style=flat-square" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--only-163A6B?style=flat-square" alt="Licence: GPL-3.0-only"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/legogit007/tv-router"><img src="https://img.shields.io/ossf-scorecard/github.com/legogit007/tv-router?label=OpenSSF%20Scorecard&style=flat-square" alt="OpenSSF Scorecard"></a>
+  <img src="https://img.shields.io/badge/Android%20TV-10%2B-163A6B?style=flat-square" alt="Android TV 10 or later">
+</p>
+
+</div>
+
+## What it does
+
+TV Router is one Android VPN that carries only the apps you choose. You give an
+app a country, and its traffic leaves through that country's WireGuard server.
+Every app you don't choose keeps your normal connection, untouched.
+
+- **A country per app.** Each country is a WireGuard config you bring from your
+  own VPN provider or server. Configs are stored encrypted with an Android
+  Keystore key.
+- **No silent fallback.** If a country can't connect, its apps get no network
+  rather than leaking onto your home connection.
+- **Spares that take over.** A country can hold up to four spare configs. If its
+  server stops answering, its apps move to the next one by themselves.
+- **Tracker and ad blocking.** DNS, TLS and QUIC names are checked against the
+  HaGeZi lists and TV Router's own TV lists, at a level you pick per app: Off,
+  Trackers, or Trackers and ads. Encrypted DNS and other ways around the filter
+  are closed.
+- **Allow a site in one step.** Each app's pane lists what was blocked for it
+  recently, so a broken site can be allowed where you noticed it.
+- **Ad jump for YouTube.** Moves YouTube's player past ads using its media
+  session. Needs notification access; no notification is ever read.
+- **Checks you can run on the TV:** a privacy check of how an app could still
+  learn your real location, an exit-IP log, a speed test per country, and a
+  diagnostics log.
+
+Built for the remote: two panes, large focus targets, everything reachable with
+the D-pad. Designed around Google's TV design guidelines.
+
+### What it isn't
+
+- **Not a VPN service.** TV Router brings no servers or accounts. It routes
+  through WireGuard servers you already have.
+- **Not an anonymity tool.** It changes where an app's traffic leaves from. An
+  app can still know who you are from your sign-in, payment details or device.
+- **Not affiliated with any streaming service.** Some services' terms forbid
+  VPNs or ad blocking. Whether routing or
+  blocking an app is allowed where you watch is between you and that service.
+
+## Install
+
+Signed APKs are published on [Releases](https://github.com/legogit007/tv-router/releases).
+Sideload one with `adb install` or a file manager on the TV. Until the first
+release is out, [build it from source](docs/building.md).
+
+> [!IMPORTANT]
+> Only install TV Router from this repository's Releases. Each release lists the
+> SHA-256 of the APK and of its signing certificate. Builds from APK mirror
+> sites aren't ours and may have been changed.
+
+Needs Android TV or Google TV on Android 10 or later. Tested on a Google TV
+Streamer.
+
+## Set it up
+
+1. **Add a country.** In *Countries*, choose *Send from phone* and scan the QR
+   code with a phone on the same Wi-Fi. Pick a WireGuard `.conf` file on the
+   phone; it's encrypted on the phone before it's sent
+   ([how it works](docs/send-from-phone.md)). You can also push a config over
+   `adb`.
+2. **Give apps a country.** Under *Your apps*, select an app and pick its
+   country. Apps you leave alone stay on the normal connection.
+3. **Turn routing on.** Select *Routing*. Android asks once to allow the VPN.
+   The status pill in the header says whether routing is on, and how many apps
+   are blocked because their country can't connect.
+4. **Choose blocking.** On each app's pane, pick a blocking level. Apps on the
+   normal connection can be filtered too (off by default).
+
+## Privacy and permissions
+
+TV Router has no analytics, no ads and no account. It makes no network calls of
+its own except the ones you turn on, such as the exit-IP check, the speed test
+and the optional daily list download, and each is listed with where it goes in
+[PRIVACY.md](PRIVACY.md).
+
+| Permission | Why |
+|---|---|
+| VPN (asked once by Android) | To carry the routed apps' traffic. |
+| Internet, network state | To connect the tunnels and notice when the network changes. |
+| Foreground service, notifications | To keep routing running and show that it is. |
+| Start at boot | So routed apps aren't left on the normal connection after a restart or update. |
+| Local network (Android 17 and later) | Only for Send from phone, which listens on your Wi-Fi while its QR code is shown. |
+| Notification access (optional, granted in Settings) | Only for Ad jump, to see YouTube's media session. Every notification type is switched off for TV Router. |
+
+TV Router lists only apps that appear on the TV's home screen; it doesn't ask
+to see every installed package.
+
+The *Permissions* pane on the TV shows what Android currently allows TV Router
+to do.
+
+## Blocklists
+
+| List | Source | Licence |
+|---|---|---|
+| Multi PRO, and the encrypted DNS and DoH lists | [HaGeZi/dns-blocklists](https://github.com/hagezi/dns-blocklists) | GPL-3.0 |
+| TV extras and TV ad-decision lists | this repository (`android/app/src/main/assets/blocklists/`) | GPL-3.0-only |
+
+The lists ship inside the app. They update with the app, by a signed list
+update over `adb`, or once a day from jsDelivr if you turn on *Update lists
+automatically* (off by default). If blocking breaks a site or app, report it
+with the [Blocked site form](https://github.com/legogit007/tv-router/issues/new?template=2-blocked-site.yml).
+
+## Build from source
+
+TV Router is two parts: a Go library (`golib/`) that does the routing, bound to
+Android with gomobile, and the Android TV app (`android/`) in Kotlin with
+Compose for TV.
+
+```
+golib/             Go library, bound to Android with gomobile
+  tvroute/         the router: TUN, per-app routing, NAT, DNS, blocking
+  wgprobe/         WireGuard tunnels, exit-IP check and speed test
+  phonesend/       the Send from phone receiver
+  filter/          DNS, TLS SNI and QUIC SNI parsing; blocklists
+  internal/        config parser, signed list bundles, test helpers
+  cmd/listsign/    builds and signs list updates (desktop tool)
+  cmd/exitcheck/   checks configs from a computer (desktop tool)
+android/           the Android TV app
+branding/          logo and image sources, rendered with Swift on macOS
+docs/              building, and the Send from phone design
+scripts/           sign and install, and check the app on a TV over adb
+```
+
+[docs/building.md](docs/building.md) has the toolchain and the full steps: tests
+and fuzzing, building `golib.aar`, `./gradlew assembleRelease`, signing with
+your own key and installing on a TV. `scripts/sign-and-install.sh` signs and
+installs in one step, and `scripts/test-on-tv.sh` checks the result over adb. A
+build you sign yourself has a different signature, so it installs alongside or
+instead of an official release, not as an update to it.
+
+### Security design
+
+- Configs are validated, then encrypted with AES-256-GCM under an Android
+  Keystore key (StrongBox when the TV has it). Error messages never contain keys.
+- Backups and device-to-device transfer are blocked.
+- Release builds aren't debuggable, are shrunk with R8, and log nothing below
+  warning level.
+- The `adb` import provider accepts only the shell or root user.
+- Every exported Go method recovers from panics, so nothing crosses the
+  gomobile boundary.
+
+Found a vulnerability? Please report it privately: see [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Bug reports, blocked-site reports and small, well-tested pull requests are
+welcome. Please open an issue before starting anything larger. The checks to run
+are in [CONTRIBUTING.md](CONTRIBUTING.md). Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md); for help, see [SUPPORT.md](SUPPORT.md).
+
+## Credits
+
+TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
+[gVisor](https://gvisor.dev/)'s network stack,
+[HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists),
+[Jetpack Compose for TV](https://developer.android.com/jetpack/androidx/releases/tv),
+[TweetNaCl-js](https://github.com/dchest/tweetnacl-js) and Google's Material icons.
+Every third-party licence is in
+[THIRD-PARTY-NOTICES.txt](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)
+and can be read in the app.
+
+"WireGuard" is a registered trademark of Jason A. Donenfeld. TV Router isn't
+affiliated with or endorsed by the WireGuard project.
+
+## Licence
+
+TV Router is free software: you can redistribute and modify it under the terms
+of the [GNU General Public License v3.0 only](LICENSE).
+
+The name "TV Router" and its logo aren't covered by that licence. You can
+use them to refer to this project, but a fork or redistribution under the same
+name or logo needs written permission: see [TRADEMARKS.md](TRADEMARKS.md).
+
+Copyright © 2026 legogit007

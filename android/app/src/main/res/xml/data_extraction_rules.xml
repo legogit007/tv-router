@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ (targetSdk >= 31): exclude ALL app data from both Google Drive
+     backup and device-to-device transfer. WireGuard private keys must never
+     leave the device. Format: developer.android.com/identity/data/autobackup
+     ("Android 12 or higher"). A missing section would leave that mode fully
+     enabled, so both sections are present. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

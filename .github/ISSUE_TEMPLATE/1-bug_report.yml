@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in TV Router doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Before you post, remove anything private: WireGuard keys,
+        server addresses, your home IP address and account names.
+  - type: input
+    id: version
+    attributes:
+      label: TV Router version
+      description: Diagnostics shows it.
+      placeholder: "0.18.2"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Google TV Streamer, Android 14"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Give app X a country
+        2. Turn routing on
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Diagnostics › Log, or `adb logcat` lines from TV Router. Remove private details first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I'm on the latest release, or a build of the current main branch.
+          required: true
+        - label: I removed keys, server addresses and other private details from this report.
+          required: true

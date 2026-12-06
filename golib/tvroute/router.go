@@ -1,0 +1,1007 @@
+// Package tvroute is the router: one Android VpnService TUN, many WireGuard tunnels.
+//
+// Packets that apps in the VPN's allowed list send arrive on the TUN. For
+// each new TCP/UDP flow the router asks Android which app owns it
+// (ConnectivityManager.getConnectionOwnerUid, via the OwnerLookup interface),
+// maps that app's UID to a country, and forwards the flow into that
+// country's WireGuard device. WireGuard configs may all use the same interface
+// address, so the source address is rewritten (NAT) to the tunnel's address
+// on the way out and back to the TUN address on the way in. DNS sent to the
+// VPN's DNS address is redirected to the chosen tunnel's own DNS server.
+//
+// Apps with no country can still be filtered: their UID maps to the direct
+// exit (direct.go), which sends their traffic out over the normal
+// connection after the same ad and tracker filter.
+//
+// Exported to Android with gomobile: exported API uses only gobind types.
+package tvroute
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/legogit007/tv-router/golib/internal/wgconf"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
+)
+
+// Addresses given to the Android TUN (VpnService.Builder). They are private
+// ranges (RFC 1918, RFC 4193) chosen not to clash with common WireGuard config addresses such as 10.2.0.0/16.
+const (
+	HostIPv4 = "10.111.0.2"
+	HostIPv6 = "fd00:6d31:7476::2"
+	DNSIPv4  = "10.111.0.53"
+)
+
+var (
+	hostV4 = netip.MustParseAddr(HostIPv4)
+	hostV6 = netip.MustParseAddr(HostIPv6)
+	dnsV4  = netip.MustParseAddr(DNSIPv4)
+)
+
+// Logger receives human-readable lines. They never contain key material.
+type Logger interface {
+	Log(line string)
+}
+
+// OwnerLookup is implemented in Kotlin with
+// ConnectivityManager.getConnectionOwnerUid. It must return -1 when the
+// owner is unknown and must never throw.
+type OwnerLookup interface {
+	OwnerUid(protocol int, localIP string, localPort int, remoteIP string, remotePort int) int
+}
+
+// tunnel is one exit: a WireGuard device (dev, cfg) or the direct exit
+// (direct.go; dev and cfg are nil).
+type tunnel struct {
+	country  string
+	cfg      *wgconf.Config
+	dev      *device.Device
+	direct   *directNet
+	pipe     *pipeTUN
+	addr4    netip.Addr
+	addr6    netip.Addr
+	dns4     netip.Addr
+	flows    atomic.Int64
+	dnsFlows atomic.Int64
+	dropped  atomic.Int64
+	pushed   atomic.Int64              // app packets handed to WireGuard
+	inOK     atomic.Int64              // tunnel packets delivered to an app
+	inNoFlow atomic.Int64              // tunnel packets with no matching flow (dropped)
+	inFilter atomic.Int64              // tunnel packets dropped by the filter (DNS answers, DNS over TCP)
+	probe    atomic.Pointer[exitProbe] // exit-IP check in progress (exitlog.go), or nil
+	// notResponding: sending with no handshake reply (tunnelwatch.go).
+	notResponding atomic.Bool
+	// confs are the country's configs (main first, then spares) and confIdx
+	// the one this tunnel runs; set before the tunnel is shared (spares.go).
+	confs   []string
+	confIdx int
+	busy    atomic.Bool // a re-lookup or switch is running (spares.go)
+}
+
+// close shuts the exit down. Closing a WireGuard device closes its pipe.
+func (t *tunnel) close() {
+	if t.dev != nil {
+		t.dev.Close()
+	}
+	if t.direct != nil {
+		t.direct.close()
+	}
+}
+
+type flowKey struct {
+	proto  uint8
+	lport  uint16
+	remote netip.Addr
+	rport  uint16
+}
+
+// Flow-table limits. A routed app that opens very many flows, or
+// keeps sending while its owner can't be found, must not exhaust memory or
+// make one binder call (getConnectionOwnerUid) per packet.
+const (
+	maxFlows = 16384                  // new flows beyond this are dropped until idle ones expire
+	maxNeg   = 4096                   // failed lookups remembered at most
+	negTTL   = 500 * time.Millisecond // below TCP's 1 s initial RTO (RFC 6298 2.1), so a retried SYN gets a fresh lookup
+	flowIdle = 5 * time.Minute
+	gcEvery  = 30 * time.Second
+)
+
+type flow struct {
+	t        *tunnel
+	uid      int
+	dnsRedir bool         // to the VPN DNS address: sent on to the tunnel's DNS server
+	dns      bool         // port 53 to any address (plain DNS): filtered by adblock
+	lastSeen atomic.Int64 // unix seconds
+	st       *appStats    // this flow's app's byte counters (never nil)
+	ab       *abFlow      // ad-block state of the flow's first bytes; nil if none
+}
+
+// appStats counts one routed app's bytes through the router, so the app can
+// show each app's live speed (Android's TrafficStats returns UNSUPPORTED for
+// other apps' UIDs since Android 7). Counted at the IP layer, before
+// WireGuard encryption, so it's what the app itself sent and received.
+type appStats struct {
+	rx atomic.Int64 // tunnel → app
+	tx atomic.Int64 // app → tunnel
+}
+
+// Router owns the TUN and every tunnel.
+type Router struct {
+	log           Logger
+	owner         OwnerLookup
+	mu            sync.Mutex
+	tuns          map[string]*tunnel  // by country code
+	spares        map[string][]string // country -> spare configs (AddSpare)
+	uids          map[int]string      // uid -> country
+	flows         map[flowKey]*flow
+	neg           map[flowKey]int64 // failed owner lookups -> expiry (unix ms)
+	host          tun.Device
+	stop          chan struct{}
+	wg            sync.WaitGroup
+	unrout        atomic.Int64 // packets dropped: owner unknown or unmapped
+	unsupp        atomic.Int64 // packets dropped: not TCP/UDP, fragment, or family the tunnel lacks
+	dotRst        atomic.Int64 // encrypted-DNS (TCP 853) attempts to the VPN DNS address, refused
+	flowFull      atomic.Int64 // packets dropped because the flow table was full
+	v6Refused     atomic.Int64 // IPv6 packets refused (RST / ICMPv6): the app's tunnel has no IPv6
+	aaaaNoData    atomic.Int64 // AAAA lookups answered "no IPv6" for apps whose tunnel has none
+	refusedFlows  atomic.Int64 // new flows refused by the filter (encrypted DNS)
+	dnsLocal      atomic.Int64 // DNS queries answered by the filter, not sent on
+	abHeld        atomic.Int64 // packets held back by the filter (blocked flow, out-of-order segment)
+	pktPanics     atomic.Int64 // app packets dropped because handling them panicked (fromAppsSafe)
+	warned        map[int]bool
+	noOwnerLogged int
+	// Per-app byte counters, by UID. Only UIDs that got a flow (that is,
+	// apps mapped to a country) are added, so its size is bounded by the
+	// number of routed apps. Guarded by mu; the counters themselves are atomic.
+	apps  map[int]*appStats
+	ab    *adblock // ad and tracker blocking (adblock.go)
+	exits exitLog  // exit-IP checks (exitlog.go)
+}
+
+// NewRouter creates an empty router. log may be nil; owner is required.
+func NewRouter(log Logger, owner OwnerLookup) *Router {
+	return &Router{
+		log: log, owner: owner,
+		tuns: map[string]*tunnel{}, uids: map[int]string{}, spares: map[string][]string{},
+		flows: map[flowKey]*flow{}, neg: map[flowKey]int64{}, warned: map[int]bool{},
+		apps: map[int]*appStats{}, ab: newAdblock(),
+	}
+}
+
+func recoverTo(err *error) {
+	// gobind: a panic crossing the language boundary exits the program.
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("internal error: %v", r)
+	}
+}
+
+func (r *Router) logf(format string, a ...any) {
+	if r.log != nil {
+		r.log.Log(fmt.Sprintf(format, a...))
+	}
+}
+
+// AddTunnel parses a wg-quick config and brings its WireGuard device up.
+// Call it before Start, while the app's own traffic is not yet affected
+// (the VPN's allowed list never includes this app, so its WireGuard UDP
+// always uses the normal network). Spares added before it (AddSpare) are
+// tried in order if confText can't start, and later stand in for it when
+// the country stops answering (spares.go).
+func (r *Router) AddTunnel(country, confText string) (err error) {
+	defer recoverTo(&err)
+	country = strings.ToUpper(strings.TrimSpace(country))
+	if country == "" {
+		return errors.New("country is empty")
+	}
+	if country == DirectExit {
+		return fmt.Errorf("%s is reserved for the direct exit", country)
+	}
+	r.mu.Lock()
+	_, dup := r.tuns[country]
+	confs := append([]string{confText}, r.spares[country]...)
+	r.mu.Unlock()
+	if dup {
+		return fmt.Errorf("%s: already added", country)
+	}
+	var t *tunnel
+	for i, c := range confs {
+		nt, e := r.newWGTunnel(country, c)
+		if e != nil {
+			if i == 0 {
+				err = e
+			} else {
+				r.logf("[%s] spare config %d of %d: %v", country, i+1, len(confs), e)
+			}
+			continue
+		}
+		if i > 0 {
+			r.logf("[%s] main config didn't start (%v); using spare config %d of %d", country, err, i+1, len(confs))
+		}
+		nt.confs, nt.confIdx = confs, i
+		t = nt
+		break
+	}
+	if t == nil {
+		r.mu.Lock()
+		delete(r.spares, country) // a later AddTunnel starts from fresh spares
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Lock()
+	if _, dup := r.tuns[country]; dup {
+		r.mu.Unlock()
+		t.close()
+		return fmt.Errorf("%s: already added", country)
+	}
+	r.tuns[country] = t
+	r.mu.Unlock()
+	v6 := "none"
+	if t.addr6.IsValid() {
+		v6 = t.addr6.String()
+	}
+	r.logf("[%s] tunnel up: IPv4 %s, IPv6 %s, DNS %s", country, t.addr4, v6, t.dns4)
+	return nil
+}
+
+// newWGTunnel parses confText and brings up a WireGuard device for it,
+// without adding it to the router. Errors start with the country.
+func (r *Router) newWGTunnel(country, confText string) (*tunnel, error) {
+	cfg, err := wgconf.Parse(confText)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", country, err)
+	}
+	uapi, err := cfg.UAPI(resolveEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", country, err)
+	}
+	t := &tunnel{country: country, cfg: cfg}
+	for _, a := range cfg.Addresses {
+		if a.Is4() && !t.addr4.IsValid() {
+			t.addr4 = a
+		} else if a.Is6() && !t.addr6.IsValid() {
+			t.addr6 = a
+		}
+	}
+	for _, a := range cfg.DNS {
+		if a.Is4() {
+			t.dns4 = a
+			break
+		}
+	}
+	t.pipe = newPipeTUN(cfg.MTU, func(b []byte) { r.fromTunnel(t, b) })
+	logger := &device.Logger{
+		Verbosef: device.DiscardLogf,
+		Errorf: func(f string, a ...any) {
+			r.logf("[%s] wireguard error: "+f, append([]any{country}, a...)...)
+		},
+	}
+	t.dev = device.NewDevice(t.pipe, conn.NewDefaultBind(), logger)
+	if err := t.dev.IpcSet(uapi); err != nil {
+		t.dev.Close()
+		return nil, fmt.Errorf("%s: configure: %w", country, err)
+	}
+	if err := t.dev.Up(); err != nil {
+		t.dev.Close()
+		return nil, fmt.Errorf("%s: up: %w", country, err)
+	}
+	return t, nil
+}
+
+// mapUID routes every flow owned by uid through country's tunnel (tests;
+// the app replaces the whole map with SetUidMap).
+func (r *Router) mapUID(uid int, country string) error {
+	country = strings.ToUpper(strings.TrimSpace(country))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.tuns[country]; !ok {
+		return fmt.Errorf("no tunnel for %s", country)
+	}
+	r.uids[uid] = country
+	r.neg = map[flowKey]int64{}
+	return nil
+}
+
+// SetUidMap atomically replaces every uid -> country mapping. spec has one
+// "uid=CC" entry per line. Every country must already have a tunnel;
+// otherwise nothing changes. Flows whose app now maps to a different tunnel
+// (or to none) are forgotten, so their next packet is routed by the new map
+// or dropped; flows of unchanged apps keep going.
+func (r *Router) SetUidMap(spec string) (err error) {
+	defer recoverTo(&err)
+	next := map[int]string{}
+	for line := range strings.SplitSeq(spec, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		u, cc, ok := strings.Cut(line, "=")
+		uid, perr := strconv.Atoi(strings.TrimSpace(u))
+		if !ok || perr != nil || uid < 0 {
+			return fmt.Errorf("bad uid map entry %q", line)
+		}
+		next[uid] = strings.ToUpper(strings.TrimSpace(cc))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, cc := range next {
+		if _, ok := r.tuns[cc]; !ok {
+			return fmt.Errorf("no tunnel for %s", cc)
+		}
+	}
+	r.uids = next
+	for k, f := range r.flows {
+		if r.tuns[next[f.uid]] != f.t {
+			delete(r.flows, k)
+		}
+	}
+	r.neg = map[flowKey]int64{}
+	r.warned = map[int]bool{}
+	return nil
+}
+
+// Countries lists the countries that have a tunnel, sorted, comma-separated.
+// The direct exit isn't a country and isn't listed.
+func (r *Router) Countries() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cs := make([]string, 0, len(r.tuns))
+	for c, t := range r.tuns {
+		if t.direct == nil {
+			cs = append(cs, c)
+		}
+	}
+	sort.Strings(cs)
+	return strings.Join(cs, ",")
+}
+
+// RemoveTunnel closes one country's tunnel and forgets its uid mappings and
+// flows. Packets from apps that mapped to it are then dropped (never leaked).
+func (r *Router) RemoveTunnel(country string) (err error) {
+	defer recoverTo(&err)
+	country = strings.ToUpper(strings.TrimSpace(country))
+	r.mu.Lock()
+	delete(r.spares, country)
+	r.mu.Unlock()
+	if !r.removeTunnel(country) {
+		return fmt.Errorf("no tunnel for %s", country)
+	}
+	return nil
+}
+
+// removeTunnel closes the exit called name; false when there is none.
+func (r *Router) removeTunnel(name string) bool {
+	r.mu.Lock()
+	t, ok := r.tuns[name]
+	if !ok {
+		r.mu.Unlock()
+		return false
+	}
+	delete(r.tuns, name)
+	for uid, c := range r.uids {
+		if c == name {
+			delete(r.uids, uid)
+		}
+	}
+	for k, f := range r.flows {
+		if f.t == t {
+			delete(r.flows, k)
+		}
+	}
+	r.mu.Unlock()
+	t.close()
+	r.logf("[%s] tunnel removed", name)
+	return true
+}
+
+// MTU is the smallest tunnel MTU; use it for VpnService.Builder.setMtu so
+// packets never exceed what every tunnel can carry. Spare configs count too,
+// so a switch to one never needs a new VPN interface. The direct exit takes
+// any size (directMTU), so it doesn't count.
+func (r *Router) MTU() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := 0
+	for _, t := range r.tuns {
+		if t.cfg == nil {
+			continue
+		}
+		if m == 0 || t.cfg.MTU < m {
+			m = t.cfg.MTU
+		}
+	}
+	for _, confs := range r.spares {
+		for _, c := range confs {
+			if cfg, err := wgconf.Parse(c); err == nil && (m == 0 || cfg.MTU < m) {
+				m = cfg.MTU
+			}
+		}
+	}
+	if m == 0 {
+		m = wgconf.DefaultMTU
+	}
+	return m
+}
+
+// Start takes ownership of the VpnService TUN file descriptor (from
+// ParcelFileDescriptor.detachFd) and starts routing.
+func (r *Router) Start(fd int) (err error) {
+	defer recoverTo(&err)
+	dev, err := openTUN(fd)
+	if err != nil {
+		return fmt.Errorf("open TUN: %w", err)
+	}
+	return r.startWithDevice(dev)
+}
+
+func (r *Router) startWithDevice(dev tun.Device) error {
+	r.mu.Lock()
+	if r.host != nil {
+		r.mu.Unlock()
+		_ = dev.Close() // refusing it; nothing else to do
+		return errors.New("already started")
+	}
+	r.host = dev
+	r.stop = make(chan struct{})
+	stop := r.stop
+	r.mu.Unlock()
+	r.wg.Add(3)
+	go r.readHost(dev)
+	go r.gcFlows(stop)
+	go r.watchTunnels(stop)
+	r.logf("routing started")
+	return nil
+}
+
+// ReplaceTUN switches a running router to a new VpnService TUN file
+// descriptor without stopping any tunnel. Use it after establish() returned
+// a new interface: the VpnService reference says "The existing interface is
+// deactivated when a new one is created", so traffic moves to the new
+// interface with no gap, and only then is the old descriptor closed.
+func (r *Router) ReplaceTUN(fd int) (err error) {
+	defer recoverTo(&err)
+	dev, err := openTUN(fd)
+	if err != nil {
+		return fmt.Errorf("open TUN: %w", err)
+	}
+	return r.replaceHost(dev)
+}
+
+func (r *Router) replaceHost(dev tun.Device) error {
+	r.mu.Lock()
+	if r.host == nil {
+		r.mu.Unlock()
+		_ = dev.Close() // refusing it; nothing else to do
+		return errors.New("not started")
+	}
+	old := r.host
+	r.host = dev
+	r.wg.Add(1) // r.host != nil, so Stop has not reached wg.Wait yet
+	r.mu.Unlock()
+	go r.readHost(dev)
+	_ = old.Close() // ends the old reader; the new interface is already in use
+	r.logf("switched to a new VPN interface")
+	return nil
+}
+
+// Stop closes the TUN and every tunnel.
+func (r *Router) Stop() {
+	defer func() { _ = recover() }()
+	r.mu.Lock()
+	host, stop := r.host, r.stop
+	r.host, r.stop = nil, nil
+	tuns := r.tuns
+	r.tuns = map[string]*tunnel{}
+	r.flows = map[flowKey]*flow{}
+	r.neg = map[flowKey]int64{}
+	r.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+	if host != nil {
+		_ = host.Close() // unblocks readHost; stopping regardless
+	}
+	for _, t := range tuns {
+		t.close()
+	}
+	r.wg.Wait()
+	r.logf("routing stopped")
+}
+
+func (r *Router) readHost(host tun.Device) {
+	defer r.wg.Done()
+	defer func() {
+		if p := recover(); p != nil {
+			r.logf("router crashed: %v", p)
+		}
+	}()
+	bufs := [][]byte{make([]byte, 65535)}
+	sizes := []int{0}
+	for {
+		n, err := host.Read(bufs, sizes, 0)
+		if err != nil {
+			r.mu.Lock()
+			current := r.host == host
+			r.mu.Unlock()
+			if current { // not a Stop or a ReplaceTUN
+				r.logf("TUN read stopped: %v", err)
+			}
+			return
+		}
+		for i := range n {
+			r.fromAppsSafe(bufs[i][:sizes[i]]) // #nosec G602 -- tun.Device.Read returns n <= len(bufs)
+		}
+	}
+}
+
+// fromAppsSafe handles one packet and contains a panic to that packet, as
+// fromTunnel does: one bad packet must not end routing for every app. The
+// packet is dropped (never sent on), so nothing leaks.
+func (r *Router) fromAppsSafe(b []byte) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.unsupp.Add(1)
+			if n := r.pktPanics.Add(1); n <= 10 {
+				r.logf("dropped a packet the router couldn't handle (%d/10 logged): %v", n, p)
+			}
+		}
+	}()
+	r.fromApps(b)
+}
+
+// fromApps handles one packet an app sent into the VPN.
+func (r *Router) fromApps(b []byte) {
+	p, ok := parse(b)
+	if !ok {
+		r.unsupp.Add(1)
+		return
+	}
+	// Private DNS "automatic" mode first tries DNS-over-TLS to the network's
+	// resolver and falls back to cleartext (Android Developers Blog, "DNS
+	// over TLS support in Android P"). Nothing listens on the VPN DNS
+	// address except port 53, so refuse other TCP ports at once with a RST,
+	// as a host with a closed port would, instead of letting it time out.
+	if p.dst == dnsV4 && p.dport != 53 {
+		if p.proto == protoTCP {
+			if rst := tcpReset(p); rst != nil {
+				r.writeHost(rst)
+				r.dotRst.Add(1)
+			}
+		}
+		return
+	}
+	key := flowKey{p.proto, p.sport, p.dst, p.dport}
+	now := time.Now().Unix()
+
+	r.mu.Lock()
+	f := r.flows[key]
+	r.mu.Unlock()
+	if f == nil {
+		nowMs := time.Now().UnixMilli()
+		r.mu.Lock()
+		if exp, ok := r.neg[key]; ok && nowMs < exp {
+			r.mu.Unlock()
+			r.unrout.Add(1)
+			return
+		}
+		full := len(r.flows) >= maxFlows
+		r.mu.Unlock()
+		if full {
+			r.flowFull.Add(1)
+			return
+		}
+		uid := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
+		r.mu.Lock()
+		country, mapped := r.uids[uid]
+		t := r.tuns[country]
+		if !mapped || t == nil {
+			if len(r.neg) < maxNeg {
+				r.neg[key] = nowMs + negTTL.Milliseconds()
+			}
+			if uid < 0 && r.noOwnerLogged < 10 {
+				r.noOwnerLogged++
+				n := r.noOwnerLogged
+				r.mu.Unlock()
+				r.logf("no owner for flow %d/10: proto %d, local port %d -> %s port %d", n, p.proto, p.sport, p.dst, p.dport)
+				r.mu.Lock()
+			}
+			if !r.warned[uid] {
+				r.warned[uid] = true
+				r.mu.Unlock()
+				r.logf("dropping traffic from uid %d: no country mapped", uid)
+			} else {
+				r.mu.Unlock()
+			}
+			r.unrout.Add(1)
+			return
+		}
+		if len(r.flows) >= maxFlows { // re-checked under the lock
+			r.mu.Unlock()
+			r.flowFull.Add(1)
+			return
+		}
+		st := r.apps[uid]
+		if st == nil {
+			st = &appStats{}
+			r.apps[uid] = st
+		}
+		f = &flow{t: t, uid: uid, dnsRedir: p.dst == dnsV4 && p.dport == 53, dns: p.dport == 53, st: st}
+		// The flow is complete (ad-block state included) before it is
+		// published: tunnel goroutines read it as soon as it is in the table.
+		allowed, reply := r.ab.newFlow(p, f)
+		f.lastSeen.Store(now)
+		r.flows[key] = f
+		r.mu.Unlock()
+		if !allowed {
+			r.refusedFlows.Add(1)
+			if reply != nil {
+				r.writeHost(reply)
+			}
+			return
+		}
+		t.flows.Add(1)
+		if f.dnsRedir {
+			t.dnsFlows.Add(1)
+		}
+	}
+	f.lastSeen.Store(now)
+	t := f.t
+
+	if p.v6 && !t.addr6.IsValid() {
+		// The VPN interface offers IPv6 to every routed app, but this app's
+		// tunnel has none. Refuse at once, as an unreachable network would
+		// (TCP RST, ICMPv6 "no route"), so the app falls back to IPv4 now
+		// instead of after a connect timeout. Never leaks: nothing is sent.
+		r.unsupp.Add(1)
+		r.v6Refused.Add(1)
+		if reply := refuseV6(p); reply != nil {
+			r.writeHost(reply)
+		}
+		return
+	}
+	if p.dst == dnsV4 && (!f.dnsRedir || !t.dns4.IsValid()) {
+		// e.g. Private DNS probing port 853 on the VPN DNS address.
+		t.dropped.Add(1)
+		return
+	}
+	// Ad blocking runs before the DNS redirect, so local answers and RSTs
+	// come from the address the app wrote to.
+	if f.dns && p.proto == protoUDP {
+		reply, fwd := r.ab.onDNSQuery(p, f.uid)
+		if reply != nil {
+			r.writeHost(reply)
+		}
+		if !fwd {
+			r.dnsLocal.Add(1)
+			return
+		}
+		// An app whose tunnel has no IPv6 gets "no IPv6 address" for AAAA
+		// lookups (NOERROR, no records), so it never tries IPv6 at all.
+		// Works with blocking on or off. A query already answered by the
+		// blocker (reply != nil) only goes on to learn addresses.
+		if reply == nil && !t.addr6.IsValid() {
+			if rep := noAAAA(p); rep != nil {
+				r.aaaaNoData.Add(1)
+				r.writeHost(rep)
+				return
+			}
+		}
+	}
+	if f.ab != nil {
+		fwd, reply := r.ab.onPacket(p, f)
+		if reply != nil {
+			r.writeHost(reply)
+		}
+		if !fwd {
+			r.abHeld.Add(1)
+			return
+		}
+	}
+	if f.dnsRedir {
+		p.setDst(t.dns4)
+	}
+	src := t.addr4
+	if p.v6 {
+		src = t.addr6
+	}
+	if !src.IsValid() {
+		// Family the tunnel lacks (IPv6 is refused above; this is a guard).
+		r.unsupp.Add(1)
+		return
+	}
+	p.setSrc(src)
+	if !t.pipe.pushCopy(b) {
+		t.dropped.Add(1)
+		return
+	}
+	t.pushed.Add(1)
+	f.st.tx.Add(int64(len(b)))
+}
+
+// fromTunnel handles one decrypted packet from tunnel t.
+func (r *Router) fromTunnel(t *tunnel, b []byte) {
+	defer func() { _ = recover() }()
+	p, ok := parse(b)
+	if !ok {
+		return
+	}
+	var host netip.Addr
+	switch {
+	case !p.v6 && p.dst == t.addr4:
+		host = hostV4
+	case p.v6 && t.addr6.IsValid() && p.dst == t.addr6:
+		host = hostV6
+	default:
+		return // not addressed to us
+	}
+	// Replies to the exit-IP check (ports no app can use) go to its stack.
+	if isExitProbePacket(t, p) {
+		if pr := t.probe.Load(); pr != nil {
+			pr.inject(b)
+		} else {
+			t.inNoFlow.Add(1)
+		}
+		return
+	}
+	// Only accept packets that belong to a flow we sent through this
+	// tunnel; anything else is unsolicited.
+	remote := p.src
+	if !p.v6 && p.sport == 53 && p.src == t.dns4 {
+		r.mu.Lock()
+		f := r.flows[flowKey{p.proto, p.dport, dnsV4, 53}]
+		r.mu.Unlock()
+		if f != nil && f.t == t && f.dnsRedir {
+			remote = dnsV4
+		}
+	}
+	r.mu.Lock()
+	f := r.flows[flowKey{p.proto, p.dport, remote, p.sport}]
+	r.mu.Unlock()
+	if f == nil || f.t != t {
+		t.inNoFlow.Add(1)
+		return
+	}
+	f.lastSeen.Store(time.Now().Unix())
+	if remote != p.src {
+		p.setSrc(remote)
+	}
+	p.setDst(host)
+	if f.dns && p.proto == protoUDP {
+		rep, drop := r.ab.onDNSAnswer(b, f.uid)
+		if drop {
+			t.inFilter.Add(1)
+			return
+		}
+		if rep != nil {
+			b = rep
+		}
+	} else if f.ab != nil {
+		fwd, reply := r.ab.onTunnelPacket(p, f)
+		if reply != nil {
+			r.writeHost(reply)
+		}
+		if !fwd {
+			t.inFilter.Add(1)
+			return
+		}
+	}
+	t.inOK.Add(1)
+	f.st.rx.Add(int64(len(b)))
+	r.writeHost(b)
+}
+
+func (r *Router) writeHost(b []byte) {
+	r.mu.Lock()
+	hostDev := r.host
+	r.mu.Unlock()
+	if hostDev != nil {
+		// One reusable one-packet batch per call instead of a new [][]byte
+		// (it escapes through the interface call: one allocation per packet
+		// delivered to an app, the busiest direction while streaming).
+		bp, _ := hostBatch.Get().(*[][]byte)
+		(*bp)[0] = b
+		_, _ = hostDev.Write(*bp, 0)
+		(*bp)[0] = nil // don't keep the packet alive in the pool
+		hostBatch.Put(bp)
+	}
+}
+
+// hostBatch: one-element batches for writeHost, which tunnel goroutines and
+// readHost call at the same time.
+var hostBatch = sync.Pool{New: func() any {
+	b := make([][]byte, 1)
+	return &b
+}}
+
+// gcFlows forgets idle flows until stop is closed. Forgetting is harmless:
+// the next packet of a still-open connection triggers a fresh owner lookup.
+// stop is passed in, not read from r.stop: Stop sets r.stop to nil, and a
+// loop that read the nil channel would never return, so Stop's wg.Wait would
+// hang (found by the race detector).
+func (r *Router) gcFlows(stop <-chan struct{}) {
+	defer r.wg.Done()
+	tick := time.NewTicker(gcEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			now := time.Now()
+			cut := now.Add(-flowIdle).Unix()
+			nowMs := now.UnixMilli()
+			r.mu.Lock()
+			for k, f := range r.flows {
+				if f.lastSeen.Load() < cut {
+					delete(r.flows, k)
+				}
+			}
+			for k, exp := range r.neg {
+				if exp <= nowMs {
+					delete(r.neg, k)
+				}
+			}
+			r.mu.Unlock()
+		}
+	}
+}
+
+// TunnelStatus is one row of StatusJSON.
+type TunnelStatus struct {
+	Country         string `json:"country"`
+	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = none yet
+	RxBytes         int64  `json:"rxBytes"`
+	TxBytes         int64  `json:"txBytes"`
+	Flows           int64  `json:"flows"`
+	DNSFlows        int64  `json:"dnsFlows"`
+	Dropped         int64  `json:"dropped"`
+	IPv6            bool   `json:"ipv6"`          // the config has an IPv6 address (else apps are told "no IPv6")
+	Pushed          int64  `json:"pushed"`        // app packets handed to WireGuard
+	InOK            int64  `json:"inDelivered"`   // tunnel packets delivered to apps
+	InNoFlow        int64  `json:"inNoFlow"`      // tunnel packets with no matching flow
+	InFilter        int64  `json:"inFiltered"`    // tunnel packets dropped by the filter
+	NotResponding   bool   `json:"notResponding"` // sending with no handshake reply (tunnelwatch.go)
+	Config          int    `json:"config"`        // config in use: 1 = the main one, 2… = a spare (spares.go)
+	Configs         int    `json:"configs"`       // main + spares
+}
+
+// AppStatus is one routed app's byte counters in StatusJSON. The counters
+// only grow while the router runs; the app turns two samples into a speed.
+type AppStatus struct {
+	UID     int   `json:"uid"`
+	RxBytes int64 `json:"rxBytes"`
+	TxBytes int64 `json:"txBytes"`
+}
+
+// Status is StatusJSON's shape.
+type Status struct {
+	Tunnels       []TunnelStatus `json:"tunnels"` // countries only
+	Direct        *TunnelStatus  `json:"direct,omitempty"`
+	DirectRefused int64          `json:"directRefused"`    // direct-exit flows refused: not a public address, or the connection limit
+	DirectOpen    int64          `json:"directOpen"`       // direct-exit connections open now
+	DirectDialed  int64          `json:"directDialed"`     // direct-exit connections opened on the normal network
+	DirectFailed  int64          `json:"directDialFailed"` // direct-exit connections the normal network refused or didn't answer
+	Apps          []AppStatus    `json:"apps"`
+	ActiveFlows   int            `json:"activeFlows"`
+	UnroutedPkts  int64          `json:"unroutedPackets"`
+	UnsupportPkts int64          `json:"unsupportedPackets"`
+	DoTRefused    int64          `json:"dotRefused"`
+	FlowLimitPkts int64          `json:"flowLimitPackets"`
+	V6Refused     int64          `json:"ipv6Refused"` // IPv6 packets refused: tunnel has no IPv6
+	AAAANoData    int64          `json:"aaaaNoData"`  // AAAA lookups answered "no IPv6"
+	RefusedFlows  int64          `json:"refusedFlows"`
+	DNSLocal      int64          `json:"dnsLocal"`
+	ABHeld        int64          `json:"filterHeld"`
+	RecentLocal   []string       `json:"recentLocal"`
+}
+
+// StatusJSON returns a JSON Status snapshot.
+func (r *Router) StatusJSON() (out string) {
+	defer func() {
+		if p := recover(); p != nil {
+			out = `{"error":"internal"}`
+		}
+	}()
+	r.mu.Lock()
+	s := Status{ActiveFlows: len(r.flows), UnroutedPkts: r.unrout.Load(), UnsupportPkts: r.unsupp.Load(), DoTRefused: r.dotRst.Load(), FlowLimitPkts: r.flowFull.Load(),
+		V6Refused: r.v6Refused.Load(), AAAANoData: r.aaaaNoData.Load(),
+		RefusedFlows: r.refusedFlows.Load(), DNSLocal: r.dnsLocal.Load(), ABHeld: r.abHeld.Load(), RecentLocal: r.ab.recentLocal()}
+	tuns := make([]*tunnel, 0, len(r.tuns))
+	for _, t := range r.tuns {
+		tuns = append(tuns, t)
+	}
+	for uid, st := range r.apps {
+		s.Apps = append(s.Apps, AppStatus{uid, st.rx.Load(), st.tx.Load()})
+	}
+	r.mu.Unlock()
+	sort.Slice(s.Apps, func(i, j int) bool { return s.Apps[i].UID < s.Apps[j].UID })
+	for _, t := range tuns {
+		hs, rx, tx := deviceStats(t.dev)
+		ts := TunnelStatus{t.country, hs, rx, tx, t.flows.Load(), t.dnsFlows.Load(), t.dropped.Load(), t.addr6.IsValid(),
+			t.pushed.Load(), t.inOK.Load(), t.inNoFlow.Load(), t.inFilter.Load(), t.notResponding.Load(),
+			t.confIdx + 1, max(len(t.confs), 1)}
+		if t.direct != nil {
+			s.Direct = &ts
+			s.DirectRefused = t.direct.refused.Load()
+			s.DirectOpen = t.direct.active.Load()
+			s.DirectDialed = t.direct.dialed.Load()
+			s.DirectFailed = t.direct.dialFailed.Load()
+			continue
+		}
+		s.Tunnels = append(s.Tunnels, ts)
+	}
+	sort.Slice(s.Tunnels, func(i, j int) bool { return s.Tunnels[i].Country < s.Tunnels[j].Country })
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func deviceStats(dev *device.Device) (hs, rx, tx int64) {
+	hs = -1
+	if dev == nil {
+		return
+	}
+	dump, err := dev.IpcGet()
+	if err != nil {
+		return
+	}
+	var sec int64
+	for line := range strings.SplitSeq(dump, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseInt(v, 10, 64)
+		switch k {
+		case "last_handshake_time_sec":
+			sec = n
+		case "rx_bytes":
+			rx += n
+		case "tx_bytes":
+			tx += n
+		}
+	}
+	if sec > 0 {
+		hs = int64(time.Since(time.Unix(sec, 0)).Seconds())
+	}
+	return
+}
+
+// Rebind re-opens every tunnel's UDP socket. Call it when Android's default
+// network changes (ConnectivityManager.NetworkCallback.onAvailable), so
+// WireGuard traffic moves to the new network. wireguard-go's
+// Device.BindUpdate is what the official wireguard-android backend uses for
+// the same purpose.
+func (r *Router) Rebind() {
+	defer func() { _ = recover() }()
+	r.mu.Lock()
+	tuns := make([]*tunnel, 0, len(r.tuns))
+	for _, t := range r.tuns {
+		if t.dev != nil { // the direct exit dials on whatever network is current
+			tuns = append(tuns, t)
+		}
+	}
+	r.mu.Unlock()
+	for _, t := range tuns {
+		if err := t.dev.BindUpdate(); err != nil {
+			r.logf("[%s] rebind failed: %v", t.country, err)
+		}
+	}
+	r.logf("network changed: %d tunnel(s) rebound", len(tuns))
+}
+
+// ValidateConfig checks that text is a usable wg-quick config without
+// touching the network. Errors never contain key material.
+func ValidateConfig(text string) (err error) {
+	defer recoverTo(&err)
+	_, err = wgconf.Parse(text)
+	return err
+}

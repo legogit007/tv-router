@@ -1,0 +1,876 @@
+package io.github.legogit007.tvrouter
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.VpnService
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import tvroute.Logger
+import tvroute.OwnerLookup
+import tvroute.Router
+import tvroute.Tvroute
+
+/**
+ * One VpnService whose TUN carries only the apps that have a country
+ * (VpnService.Builder.addAllowedApplication). The Go router asks
+ * getConnectionOwnerUid which app owns each new flow and sends it through
+ * that app's country tunnel.
+ *
+ * This app is never in the allowed list, so its own WireGuard UDP uses the
+ * normal network ("un-added applications will use networking as if the VPN
+ * wasn't running" — VpnService.Builder reference). No protect() is needed.
+ *
+ * Leak rule: an app with a country is ALWAYS put in the allowed list, even
+ * when its tunnel can't start. Its traffic then enters the TUN with no
+ * tunnel to go to and is dropped, instead of silently using the home
+ * connection and revealing the real location.
+ *
+ * Apps with no country that you set to a blocking level (Blocking.filteredHomeApps)
+ * are put in the allowed list too and mapped to the router's direct exit
+ * (golib/tvroute/direct.go): filtered, but still on the normal connection.
+ * The leak rule doesn't apply to them (they use the normal connection
+ * anyway), so if the direct exit or the blocklists can't start they are
+ * left out of the VPN: unfiltered rather than without network.
+ *
+ * Route changes never leave a gap. The VPN guide says allowed
+ * lists only change with a new connection, and the VpnService reference
+ * says "The network is restored automatically when the file descriptor is
+ * closed" but also "The existing interface is deactivated when a new one is
+ * created". So a change builds and establishes the new interface first,
+ * hands it to the running router (Router.replaceTUN, tunnels stay up), and
+ * only then is the old descriptor closed.
+ */
+class RouterVpnService : VpnService() {
+
+    /** What the service is doing, so the screen shows real progress. */
+    enum class Phase { OFF, STARTING, ON, UPDATING }
+
+    companion object {
+        const val ACTION_START = "io.github.legogit007.tvrouter.START"
+        const val ACTION_STOP = "io.github.legogit007.tvrouter.STOP"
+        const val ACTION_RESTART = "io.github.legogit007.tvrouter.RESTART"
+
+        /** Why an automatic restart happened, logged by onStartCommand (GuardService). */
+        const val EXTRA_REASON = "io.github.legogit007.tvrouter.REASON"
+        private const val TAG = "TvRouter"
+        private const val CHANNEL = "routing"
+        private const val NOTIFICATION_ID = 1
+
+        /** How often each country's exit IP is checked while routing runs. */
+        private const val EXIT_LOG_EVERY_SEC = 300L
+        private const val LIST_CHECK_EVERY_MS = 60 * 60 * 1000L
+
+        @Volatile var router: Router? = null
+            private set
+
+        /** Apps routed but blocked because their country's tunnel isn't up. */
+        @Volatile var blocked: List<String> = emptyList()
+            private set
+
+        /** Routed apps blocked by strict mode because they can see location. */
+        @Volatile var blockedPrivacy: List<String> = emptyList()
+            private set
+
+        /** Apps on the normal connection being filtered now (on the direct exit). */
+        @Volatile var filteredHome: List<String> = emptyList()
+            private set
+
+        val listeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+        /**
+         * The last log lines, in memory only, for the adb "status" read
+         * (ImportProvider) when the screen isn't open. Same lines as the
+         * in-app log; never key material.
+         */
+        private val recent = ArrayDeque<String>()
+        private const val RECENT_LINES = 200
+
+        fun recentLog(): List<String> = synchronized(recent) { recent.toList() }
+
+        @Volatile var phase: Phase = Phase.OFF
+            private set
+
+        /** Called (any thread) whenever [phase] or the stored countries change. */
+        val stateListeners = CopyOnWriteArrayList<() -> Unit>()
+
+        /**
+         * Problems the viewer must see on the TV screen, not only in the
+         * Diagnostics log (NN/g heuristics 1 and 9). Also logged.
+         */
+        val noticeListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+        /** Set while the service exists: posts the Routing notification again. */
+        @Volatile private var repost: (() -> Unit)? = null
+
+        /**
+         * Call after the notification permission is granted. A notification
+         * posted while it was denied isn't kept (on the TV, dumpsys
+         * notification had no record of TV Router's), so it is posted again,
+         * but only while the service is in the foreground.
+         */
+        fun repostNotification() {
+            repost?.invoke()
+        }
+
+        fun notice(line: String) {
+            log(line)
+            for (l in noticeListeners) {
+                try {
+                    l(line)
+                } catch (_: Throwable) {}
+            }
+        }
+
+        private fun setPhase(p: Phase) {
+            phase = p
+            stateChanged()
+        }
+
+        /** Tells the screen to rebuild, e.g. after a config was imported over adb. */
+        fun stateChanged() {
+            for (l in stateListeners) {
+                try {
+                    l()
+                } catch (_: Throwable) {}
+            }
+        }
+
+        /**
+         * A country's config was replaced while routing runs (adb or phone
+         * import): restart that tunnel with the new key now, instead of at
+         * the next route change. The running service picks up the
+         * changed ConfigStore.stamp and swaps only that tunnel; the VPN
+         * interface stays up, so nothing leaks meanwhile.
+         */
+        fun applyReimport(ctx: android.content.Context, country: String) {
+            if (router == null || country !in RouteStore(ctx).read().values) return
+            try {
+                // The VPN service is already in the foreground, so this is a
+                // start of a running service, not a new foreground start.
+                ctx.startService(Intent(ctx, RouterVpnService::class.java).setAction(ACTION_RESTART))
+                log("[$country] new config: restarting that tunnel with the new key.")
+            } catch (e: Exception) {
+                log("[$country] new config saved; it applies at the next route change (${e.javaClass.simpleName}).")
+            }
+        }
+
+        /**
+         * Lines go to the in-app log. They reach logcat only in debug builds:
+         * they name apps, UIDs and destination addresses, and Android's "Log
+         * Info Disclosure" guidance says to sanitize logcat output in non-debug
+         * builds. Lines never contain key material.
+         */
+        fun log(line: String) {
+            if (BuildConfig.DEBUG) Log.i(TAG, line)
+            synchronized(recent) {
+                recent.addLast(line)
+                while (recent.size > RECENT_LINES) recent.removeFirst()
+            }
+            for (l in listeners) {
+                try {
+                    l(line)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private enum class Outcome { ROUTING, NOTHING_TO_ROUTE, FAILED }
+
+    /** Tasks can't crash the process (and with it the VPN): see SafeExecutor. */
+    private val worker = SafeExecutor { e -> log("Unexpected error in the background: ${e.javaClass.simpleName}: ${e.message}") }
+
+    /**
+     * For callbacks that arrive on system threads (NetworkCallback). Once
+     * onDestroy has shut the worker down, execute() throws
+     * RejectedExecutionException; uncaught on ConnectivityThread that would
+     * crash the process. The service is stopping then, so the work is dropped.
+     */
+    private fun runOnWorker(block: () -> Unit) {
+        try {
+            worker.execute(block)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+    }
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * Hourly look at whether an automatic list download is due (Blocking.updateIfDue;
+     * it downloads at most once a day, on its own thread). Runs while routing does.
+     */
+    private val listTicks = android.os.Handler(android.os.Looper.getMainLooper())
+    private val listTick = object : Runnable {
+        override fun run() {
+            Blocking.updateIfDue(this@RouterVpnService, router)
+            listTicks.postDelayed(this, LIST_CHECK_EVERY_MS)
+        }
+    }
+
+    /** Config stamp each running tunnel was started from (ConfigStore.stamp). Worker thread only. */
+    private val tunnelStamps = mutableMapOf<String, Long>()
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                AutoStart.setWanted(this, false)
+                worker.execute { shutdown() }
+            }
+
+            ACTION_RESTART -> {
+                goForeground()
+                setPhase(if (router != null) Phase.UPDATING else Phase.STARTING)
+                worker.execute { guarded { updateRouting() } }
+            }
+
+            // Always-on VPN start (AOSP android17-release Vpn.startAlwaysOnVpn:
+            // startService with action VpnService.SERVICE_INTERFACE, not a
+            // foreground start). The Routing switch decides: if the user
+            // turned routing off, stay off instead of starting at boot.
+            SERVICE_INTERFACE -> {
+                if (AutoStart.isWanted(this)) {
+                    log("Always-on VPN: starting routing.")
+                    goForeground()
+                    if (router == null) setPhase(Phase.STARTING)
+                    worker.execute { guarded { startRouting() } }
+                } else if (router == null) {
+                    log("Always-on VPN: routing is off in TV Router, so it stays off.")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
+
+            // ACTION_START or a null intent (START_STICKY restart): route.
+            else -> {
+                intent?.getStringExtra(EXTRA_REASON)?.let { log("$it: restarting routing.") }
+                goForeground()
+                if (router == null) setPhase(Phase.STARTING)
+                worker.execute { guarded { startRouting() } }
+            }
+        }
+        // Restart after the process is killed so routed apps aren't left
+        // without the VPN (they would use the home connection meanwhile).
+        return START_STICKY
+    }
+
+    /**
+     * An unexpected exception must not leave the screen stuck on "Starting…"
+     * or "Reconnecting…" (which also ignores the Routing switch): report it
+     * and settle the phase to what is actually running.
+     */
+    private fun guarded(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            log("Unexpected error: ${e.javaClass.simpleName}: ${e.message}")
+            notice(getString(R.string.notice_start_failed))
+            setPhase(if (router != null) Phase.ON else Phase.OFF)
+            if (router == null) stopSelfClean()
+        }
+    }
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
+    /**
+     * Guards [foreground] together with starting, stopping and re-posting the
+     * notification, so a re-post can never leave it behind after routing stops.
+     */
+    private val notificationLock = Any()
+
+    /** Between startForeground and stopForeground. Under [notificationLock]. */
+    private var foreground = false
+
+    override fun onCreate() {
+        super.onCreate()
+        repost = ::repostNow
+    }
+
+    // VPN guide: a non-dismissible notification while active; tapping it
+    // brings the app to the foreground.
+    private fun routingNotification(): Notification = Notification.Builder(this, CHANNEL)
+        .setContentTitle(getString(R.string.notification_title))
+        // The app's own white shield (a framework drawable isn't guaranteed to
+        // exist or look the same on every device).
+        .setSmallIcon(R.drawable.ic_shield)
+        .setContentIntent(openAppIntent())
+        .setOngoing(true)
+        .build()
+
+    private fun repostNow() {
+        try {
+            synchronized(notificationLock) {
+                if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, routingNotification())
+            }
+        } catch (e: Exception) {
+            log("Could not show the Routing notification: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun goForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
+        )
+        val n = routingNotification()
+        try {
+            synchronized(notificationLock) {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    // fgs/service-types: systemExempted is allowed for "VPN apps".
+                    startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+                } else {
+                    startForeground(NOTIFICATION_ID, n)
+                }
+                foreground = true
+            }
+        } catch (e: Exception) {
+            notice(getString(R.string.notice_fgs_failed))
+            log("Could not start foreground service: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun startRouting() {
+        if (router != null) {
+            log("Routing is already on.")
+            setPhase(Phase.ON)
+            return
+        }
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val r = Tvroute.newRouter(
+            object : Logger {
+                override fun log(line: String) = RouterVpnService.log(line)
+            },
+            object : OwnerLookup {
+                // Called from Go for every new flow; must never throw.
+                override fun ownerUid(protocol: Long, localIP: String, localPort: Long, remoteIP: String, remotePort: Long): Long = try {
+                    cm.getConnectionOwnerUid(
+                        protocol.toInt(),
+                        InetSocketAddress(InetAddress.getByName(localIP), localPort.toInt()),
+                        InetSocketAddress(InetAddress.getByName(remoteIP), remotePort.toInt())
+                    ).toLong()
+                } catch (_: Throwable) {
+                    -1L
+                }
+            }
+        )
+        tunnelStamps.clear()
+        if (applyRoutes(r, running = false) != Outcome.ROUTING) {
+            r.stop()
+            tunnelStamps.clear()
+            setPhase(Phase.OFF)
+            stopSelfClean()
+            return
+        }
+        router = r
+        setPhase(Phase.ON)
+        // Exit-IP log (golib/tvroute/exitlog.go): each country's public IP
+        // every 5 minutes, in memory only, so a "not available in your
+        // location" can be matched to the exit IP of that moment.
+        try {
+            r.startExitLog(EXIT_LOG_EVERY_SEC)
+        } catch (e: Exception) {
+            log("Exit IP log not started: ${e.message}")
+        }
+        // Ad blocking loads after routing is already up (≈0.8 s on the TV),
+        // and a failure only turns blocking off.
+        worker.execute {
+            if (router === r && !Blocking.apply(this, r)) {
+                notice(getString(R.string.notice_blocking_failed))
+                // Fail open for apps on the normal connection: take them out
+                // of the VPN instead of passing them through a broken filter.
+                if (filteredHome.isNotEmpty()) guarded { updateRouting() }
+            }
+        }
+        listTicks.removeCallbacks(listTick)
+        listTicks.postDelayed(listTick, 60_000L) // after start-up has settled
+        AutoStart.setWanted(this, true) // survive reboot, update and process death
+        bindGuard()
+        if (isLockdownEnabled) {
+            log("Warning: 'Block connections without VPN' is on. Apps without a country will have no internet (VPN guide caution).")
+        }
+        watchNetwork(cm)
+    }
+
+    /** Route change while routing: keeps the router and its tunnels, swaps the interface. */
+    private fun updateRouting() {
+        val r = router ?: return startRouting()
+        when (applyRoutes(r, running = true)) {
+            Outcome.ROUTING -> {
+                // Newly routed apps get their saved blocking level (a UID map change).
+                Blocking.applyLevels(this, r)
+                log("Routes updated without interrupting the VPN.")
+                setPhase(Phase.ON)
+            }
+
+            Outcome.NOTHING_TO_ROUTE -> {
+                stopRouting()
+                stopSelfClean()
+            }
+
+            // The previous interface is still active (nothing was closed), so
+            // apps keep their earlier protection; apps whose country changed
+            // or was removed are dropped by the router rather than leaked.
+            Outcome.FAILED -> {
+                notice(getString(R.string.notice_update_failed))
+                setPhase(Phase.ON)
+            }
+        }
+    }
+
+    /**
+     * Brings the tunnels in line with routes.conf, maps app UIDs, establishes
+     * a VPN interface for the routed apps and hands it to [r]. With
+     * running = true the old interface stays active until the new one exists.
+     */
+    private fun applyRoutes(r: Router, running: Boolean): Outcome {
+        val store = ConfigStore(this)
+        store.wipeLegacyPlaintext().let { if (it > 0) log("Deleted $it plaintext config file(s) left by an old version.") }
+        val routes = RouteStore(this).read()
+        val home = Blocking.filteredHomeApps(this)
+        if (routes.isEmpty() && home.isEmpty()) {
+            notice(getString(if (running) R.string.notice_stopped_no_routes else R.string.notice_no_app_country))
+            return Outcome.NOTHING_TO_ROUTE
+        }
+        val wanted = routes.values.toSet()
+
+        // Tunnels no longer used, or whose config was re-imported, are closed
+        // first (the same key never runs twice). Apps that used them are
+        // still inside the current VPN interface, so they are dropped, not
+        // leaked, until the new mapping below applies.
+        for (country in countriesOf(r)) {
+            if (country !in wanted || tunnelStamps[country] != store.stamp(country)) {
+                try {
+                    r.removeTunnel(country)
+                } catch (e: Exception) {
+                    log("[$country] remove failed: ${e.message}")
+                }
+                tunnelStamps.remove(country)
+            }
+        }
+        val failed = mutableListOf<String>()
+        for (country in wanted - countriesOf(r)) {
+            try {
+                val stamp = store.stamp(country)
+                // Spares first: the router tries them if the main config
+                // can't start, and moves to them when it stops answering.
+                // A spare that can't be read never costs the main config.
+                try {
+                    for (spare in store.spares(country)) r.addSpare(country, spare)
+                } catch (e: Exception) {
+                    log("[$country] spare configs skipped: ${e.message}")
+                }
+                r.addTunnel(country, store.get(country))
+                tunnelStamps[country] = stamp
+            } catch (_: java.io.FileNotFoundException) {
+                log("[$country] no config imported for this country")
+                failed += country
+            } catch (e: Exception) {
+                log("[$country] tunnel failed: ${e.message}")
+                failed += country
+            }
+        }
+        if (failed.isNotEmpty()) {
+            notice(
+                getString(
+                    R.string.notice_countries_failed,
+                    failed.sorted().joinToString(", ") { io.github.legogit007.tvrouter.ui.countryName(it) }
+                )
+            )
+        }
+        val up = countriesOf(r)
+        val direct = applyDirect(r, home)
+
+        val builder = Builder()
+            .setSession("Per-app country routing")
+            .setConfigureIntent(openAppIntent())
+            .addAddress(Tvroute.HostIPv4, 32)
+            .addAddress(Tvroute.HostIPv6, 128)
+            .addRoute("0.0.0.0", 0)
+            .addRoute("::", 0)
+            .addDnsServer(Tvroute.DNSIPv4)
+            .setMtu(r.mtu().toInt())
+            // API 29: "VPN apps targeting Build.VERSION_CODES.Q or above will
+            // be considered metered by default"; false makes the VPN "inherit
+            // its meteredness from its underlying networks" (VpnService.Builder).
+            // Seen on the TV 2026-11-20: Wi-Fi NOT_METERED, tun0 metered, so
+            // routed apps were told to avoid large transfers. The system
+            // already fills in the underlying network (dumpsys showed
+            // UnderlyingNetworks: [wlan0]), so setUnderlyingNetworks isn't set.
+            .setMetered(false)
+        applyLocalDevices(builder)
+        var allowed = 0
+        val blockedNow = mutableListOf<String>()
+        val privacyNow = mutableListOf<String>()
+        val strict = Privacy.strict(this)
+        val uidMap = StringBuilder()
+        for ((pkg, country) in routes) {
+            try {
+                val uid = packageManager.getApplicationInfo(pkg, 0).uid
+                builder.addAllowedApplication(pkg) // always: see the leak rule above
+                allowed++
+                if (strict && Privacy.access(this, pkg).isNotEmpty()) {
+                    // Strict mode: inside the VPN but unmapped, so the
+                    // router drops its traffic (blocked, never leaked).
+                    blockedNow += pkg
+                    privacyNow += pkg
+                    log("$pkg BLOCKED: it can see location (strict mode)")
+                } else if (country in up) {
+                    uidMap.append(uid).append('=').append(country).append('\n')
+                    log("$pkg → $country")
+                } else {
+                    blockedNow += pkg
+                    log("$pkg BLOCKED: $country tunnel is not up, so it gets no network rather than your real location")
+                }
+            } catch (_: PackageManager.NameNotFoundException) {
+                log("$pkg is not installed; skipped")
+            }
+        }
+        val homeNow = mutableListOf<String>()
+        if (direct) {
+            for (pkg in home) {
+                try {
+                    val uid = packageManager.getApplicationInfo(pkg, 0).uid
+                    builder.addAllowedApplication(pkg)
+                    allowed++
+                    uidMap.append(uid).append('=').append(Tvroute.DirectExit).append('\n')
+                    homeNow += pkg
+                    log("$pkg → normal connection, filtered")
+                } catch (_: PackageManager.NameNotFoundException) {
+                    log("$pkg is not installed; skipped")
+                }
+            }
+        }
+        if (allowed == 0) {
+            // With only filtered apps on the normal connection and a direct
+            // exit that didn't start, applyDirect has already said why.
+            if (routes.isNotEmpty() || direct) notice(getString(R.string.notice_apps_not_installed))
+            r.removeDirect()
+            return Outcome.NOTHING_TO_ROUTE
+        }
+        try {
+            r.setUidMap(uidMap.toString())
+        } catch (e: Exception) {
+            log("Could not apply app mapping: ${e.message}")
+            if (!running) notice(getString(R.string.notice_start_failed))
+            return Outcome.FAILED
+        }
+
+        val pfd = try {
+            builder.establish()
+        } catch (e: Exception) {
+            log("establish() failed: ${e.message}")
+            null
+        }
+        if (pfd == null) {
+            log("VPN not established: open the app and allow the VPN request.")
+            if (!running) notice(getString(R.string.notice_vpn_not_allowed))
+            return Outcome.FAILED
+        }
+        val fd = pfd.detachFd() // establish(): use detachFd() for native use; Go now owns it
+        try {
+            if (running) r.replaceTUN(fd.toLong()) else r.start(fd.toLong())
+        } catch (e: Exception) {
+            log("Router failed to take the VPN interface: ${e.message}")
+            if (!running) notice(getString(R.string.notice_start_failed))
+            try {
+                android.os.ParcelFileDescriptor.adoptFd(fd).close()
+            } catch (_: Exception) {}
+            return Outcome.FAILED
+        }
+        blocked = blockedNow
+        blockedPrivacy = privacyNow
+        filteredHome = homeNow
+        return Outcome.ROUTING
+    }
+
+    /**
+     * Starts, updates or stops the router's direct exit for [home] (apps on
+     * the normal connection to filter). It needs the normal network's DNS
+     * servers: the network callback's latest LinkProperties when it has
+     * reported any, else activeNetwork's (this app is outside its own VPN,
+     * so that is the normal network). One source for both keeps
+     * [directKey] stable, so the callback doesn't see a change that isn't
+     * there. Returns false when [home] is empty or the exit can't start;
+     * those apps then stay out of the VPN (fail open). Worker thread.
+     */
+    private fun applyDirect(r: Router, home: List<String>): Boolean {
+        if (home.isEmpty()) {
+            r.removeDirect()
+            directKey = null
+            return false
+        }
+        val lp = networkLp ?: getSystemService(ConnectivityManager::class.java).let { cm ->
+            cm.activeNetwork?.let { cm.getLinkProperties(it) }
+        }
+        val dns = lp?.let(::dnsServers).orEmpty()
+        val ipv6 = lp != null && hasIpv6(lp)
+        val failure = if (dns.isEmpty()) {
+            "the normal network has no DNS server right now"
+        } else {
+            try {
+                r.setDirect(dns, ipv6)
+                null
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+        }
+        if (failure != null) {
+            log("Blocking for apps on the normal connection didn't start ($failure); they use it unfiltered.")
+            notice(getString(R.string.notice_direct_failed))
+            r.removeDirect()
+            // Tried with these details: retry only when they change, not
+            // on every callback (which would rebuild the VPN in a loop).
+            directKey = lp?.let(::directKeyOf) ?: ""
+            return false
+        }
+        directKey = directKeyOf(lp!!)
+        return true
+    }
+
+    /**
+     * The normal network's DNS servers or IPv6 changed. The VPN interface
+     * doesn't depend on them, so the direct exit is updated in place
+     * (Router.setDirect), never by rebuilding the interface: a rebuild would
+     * cut every app's connections, and on the TV it made Android report the
+     * network again, which looped. Only when the exit has to start or stop
+     * (it failed before, or fails now) are the routes rebuilt, so those apps
+     * join or leave the VPN. Worker thread.
+     */
+    private fun updateDirect(lp: android.net.LinkProperties) {
+        val r = router ?: return
+        if (filteredHome.isEmpty()) {
+            // Not running: it couldn't start before. Try again with the new details.
+            if (Blocking.filteredHomeApps(this).isNotEmpty()) updateRouting()
+            return
+        }
+        try {
+            r.setDirect(dnsServers(lp), hasIpv6(lp))
+        } catch (e: Exception) {
+            log("Direct exit couldn't follow the network change (${e.message}).")
+            updateRouting() // applyDirect fails too: those apps leave the VPN (fail open)
+        }
+    }
+
+    /** The normal network's DNS servers in Android's order, as the router reads them. */
+    private fun dnsServers(lp: android.net.LinkProperties): String = lp.dnsServers.mapNotNull { it.hostAddress }.joinToString(",")
+
+    /**
+     * Whether the normal network has IPv6 internet: an IPv6 default route and
+     * an IPv6 address that isn't link-local or unique-local (RFC 4193).
+     */
+    private fun hasIpv6(lp: android.net.LinkProperties): Boolean =
+        lp.routes.any { it.isDefaultRoute && it.destination.address is java.net.Inet6Address } &&
+            lp.linkAddresses.any {
+                val a = it.address
+                a is java.net.Inet6Address && !a.isLinkLocalAddress && (a.address[0].toInt() and 0xfe) != 0xfc
+            }
+
+    /** What the direct exit depends on; a change means update it. */
+    private fun directKeyOf(lp: android.net.LinkProperties): String = dnsServers(lp) + "|" + hasIpv6(lp)
+
+    /**
+     * directKeyOf the network the direct exit was set up for; "" when it
+     * couldn't start (retry when the network changes); null when unused.
+     */
+    @Volatile private var directKey: String? = null
+
+    /** The default network's latest LinkProperties from the network callback; null before the first. */
+    @Volatile private var networkLp: android.net.LinkProperties? = null
+
+    /**
+     * "Local network access" (LocalNetwork.kt): when on, the home subnet, link-local
+     * and multicast bypass the VPN so routed apps can cast and discover LAN
+     * devices; the home DNS servers and gateways stay inside it. Worker thread.
+     */
+    private fun applyLocalDevices(builder: Builder) {
+        if (!LocalNetwork.enabled(this)) {
+            localKey = null
+            return
+        }
+        val cm = getSystemService(ConnectivityManager::class.java)
+        // This app is outside its own VPN, so activeNetwork is the home network.
+        val lp = cm.activeNetwork?.let { cm.getLinkProperties(it) }
+        localKey = lp?.let(::linkKey) ?: "" // "": rebuild once details arrive
+        val res = if (Build.VERSION.SDK_INT >= 33) {
+            LocalNetwork.apply(builder, lp, listOf(Tvroute.HostIPv4, Tvroute.DNSIPv4, Tvroute.HostIPv6))
+        } else {
+            null
+        }
+        if (res == null) {
+            log("Local network access: home network details unavailable; local traffic stays in the VPN this time.")
+        } else {
+            log("Local network access: direct ${res.excluded.joinToString()}; kept in VPN ${res.pinned.joinToString()}")
+        }
+    }
+
+    /** What the local-device routes depend on; a change means rebuild them. */
+    private fun linkKey(lp: android.net.LinkProperties): String = (
+        lp.linkAddresses.map { it.toString() } + lp.dnsServers.map { it.hostAddress } +
+            lp.routes.mapNotNull { it.gateway?.hostAddress }
+        ).sorted().joinToString(",")
+
+    /** linkKey of the network the current local-device routes were built for; null when unused. */
+    @Volatile private var localKey: String? = null
+
+    private fun countriesOf(r: Router): Set<String> = r.countries().split(',').filter { it.isNotEmpty() }.toSet()
+
+    /**
+     * When the default network changes (Wi-Fi reconnects, Ethernet plugged
+     * in), move WireGuard's sockets to it. Per the NetworkCallback reference,
+     * no synchronous ConnectivityManager calls are made inside callbacks.
+     */
+    private fun watchNetwork(cm: ConnectivityManager) {
+        var current: Network? = null
+        var currentIsVpn = false
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            // NetworkCallback reference: registerDefaultNetworkCallback reports
+            // the current default network first; only later different
+            // networks are real changes.
+            override fun onAvailable(network: Network) {
+                val previous = current
+                current = network
+                currentIsVpn = false // until onCapabilitiesChanged, which follows onAvailable
+                if (previous != null && previous != network) {
+                    log("Default network changed; moving tunnels to it.")
+                    runOnWorker { router?.rebind() }
+                }
+            }
+
+            // Local network access: the excluded subnet and the kept-in DNS servers
+            // and gateways belong to one network, so rebuild them when it
+            // changes (the callback's own LinkProperties, no blocking call).
+            // The direct exit follows the network's DNS servers and IPv6 the same way.
+            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
+                if (network == current) currentIsVpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
+                if (network != current) return
+                // Seen on the TV (2026-11-29): this callback also reports TV
+                // Router's own VPN as the default network, with DNS
+                // 10.111.0.53 and no IPv6. Those aren't the home network's
+                // details, so a VPN (or anything carrying our own address)
+                // is ignored here.
+                if (currentIsVpn || lp.linkAddresses.any { it.address.hostAddress == Tvroute.HostIPv4 }) return
+                networkLp = lp
+                val local = localKey?.let { linkKey(lp) != it } ?: false
+                val before = directKey
+                val direct = before != null && directKeyOf(lp) != before
+                if (direct) {
+                    log("Normal network's DNS or IPv6 changed ($before → ${directKeyOf(lp)}); updating the direct exit.")
+                    directKey = directKeyOf(lp)
+                }
+                if (local) {
+                    log("Home network details changed; updating local-device routes.")
+                    localKey = linkKey(lp)
+                    runOnWorker { if (router != null) updateRouting() } // also brings the direct exit up to date
+                } else if (direct) {
+                    runOnWorker { updateDirect(lp) }
+                }
+            }
+            override fun onLost(network: Network) {
+                if (network == current) log("Network lost; routed apps wait (nothing leaks) until it returns.")
+            }
+        }
+        cm.registerDefaultNetworkCallback(cb)
+        netCallback = cb
+    }
+
+    /** Worker thread only. */
+    private var guardConn: ServiceConnection? = null
+
+    /** GuardService restarts routing if this process dies while routing runs. */
+    private fun bindGuard() {
+        AutoStart.setLive(this, true)
+        if (guardConn != null) return
+        val c = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+            override fun onServiceDisconnected(name: ComponentName?) {}
+        }
+        try {
+            if (bindService(Intent(this, GuardService::class.java), c, BIND_AUTO_CREATE)) {
+                guardConn = c
+            } else {
+                unbindService(c)
+                log("Could not start the crash guard; the 15-minute watchdog still restarts routing.")
+            }
+        } catch (e: Exception) {
+            log("Could not start the crash guard (${e.javaClass.simpleName}).")
+        }
+    }
+
+    /** Clean stop: the marker goes first, so GuardService.onUnbind doesn't restart routing. */
+    private fun unbindGuard() {
+        AutoStart.setLive(this, false)
+        guardConn?.let {
+            try {
+                unbindService(it)
+            } catch (_: Exception) {}
+        }
+        guardConn = null
+    }
+
+    private fun stopRouting() {
+        listTicks.removeCallbacks(listTick)
+        unbindGuard()
+        netCallback?.let {
+            try {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            } catch (_: Exception) {}
+        }
+        netCallback = null
+        localKey = null
+        directKey = null
+        networkLp = null
+        router?.stop()
+        router = null
+        tunnelStamps.clear()
+        blocked = emptyList()
+        blockedPrivacy = emptyList()
+        filteredHome = emptyList()
+        setPhase(Phase.OFF)
+    }
+
+    private fun stopSelfClean() {
+        synchronized(notificationLock) {
+            foreground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        stopSelf()
+    }
+
+    private fun shutdown() {
+        stopRouting()
+        log("Routing is off. Routed apps now use your normal connection.")
+        stopSelfClean()
+    }
+
+    /** VpnService reference: close the descriptor and shut down gracefully. */
+    override fun onRevoke() {
+        notice(getString(R.string.notice_revoked))
+        AutoStart.setWanted(this, false) // another VPN took over; don't fight it
+        runOnWorker { shutdown() }
+    }
+
+    override fun onDestroy() {
+        if (repost == ::repostNow) repost = null
+        synchronized(notificationLock) { foreground = false }
+        worker.execute { stopRouting() }
+        worker.shutdown()
+        super.onDestroy()
+    }
+}

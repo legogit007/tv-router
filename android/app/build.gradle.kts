@@ -1,0 +1,112 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "io.github.legogit007.tvrouter"
+    // API 37: newest level in the SDK manager's stable channel
+    // (platforms;android-37.0) and the max AGP 9.5 supports. Syntax per the
+    // AGP 9.5 CompileSdkSpec reference: release(N) { minorApiLevel = M }.
+    // 37.1 (minor API level): Compose 1.13 (BOM 2026.11.01) requires compiling
+    // against 37.1 or later. targetSdk stays 37, so runtime
+    // behaviour doesn't change.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
+
+    defaultConfig {
+        applicationId = "io.github.legogit007.tvrouter"
+        minSdk = 29 // getConnectionOwnerUid, which per-app routing needs, is API 29
+        targetSdk = 37
+        versionCode = 53
+        versionName = "0.19.0"
+
+        // Ship ARM code only: Android TV devices (Google TV Streamer, Chromecast,
+        // Shield, TV sets) are ARM. The x86/x86_64 copies of the Go library are
+        // for emulators and added ~31 MB to the APK.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // kotlinx.coroutines' README (Android section): DebugProbesKt.bin is only
+    // used by the coroutine debugger and should be excluded from the app.
+    packaging {
+        resources {
+            excludes += "DebugProbesKt.bin"
+        }
+    }
+
+    buildTypes {
+        // Release: not debuggable (android-debuggable risk page), shrunk and
+        // obfuscated with R8. Left unsigned here on purpose: you sign it
+        // yourself with apksigner so your key passwords never touch this
+        // project (app-signing: "Remove signing information from your build files").
+        // `./gradlew assembleDebug -Pe2e` builds a debug app with its own id
+        // (io.github.legogit007.tvrouter.e2e), so end-to-end tests can run on the TV
+        // next to the installed release app without touching it or its configs.
+        debug {
+            if (providers.gradleProperty("e2e").isPresent) applicationIdSuffix = ".e2e"
+        }
+        release {
+            // -Pe2e also gives a release build its own id, so a release-speed copy
+            // can be measured on the TV next to the installed app.
+            if (providers.gradleProperty("e2e").isPresent) applicationIdSuffix = ".e2e"
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    // Compose for TV UI (developer.android.com/training/tv/playback/compose).
+    // buildConfig: BuildConfig.DEBUG keeps debug logging out of release builds.
+    // AGP 8+ no longer generates BuildConfig unless asked.
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        // Built-in Kotlin takes its jvmTarget from targetCompatibility.
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Built from ../../golib with `gomobile bind` (see docs/building.md).
+    implementation(files("libs/golib.aar"))
+
+    // Compose for TV. Versions checked 2026-11-20: Compose BOM 2026.11.01 (bom-mapping page) and
+    // activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
+    // tv-material 1.1.0 stable (androidx releases page, 2026-05-06).
+    // Mobile androidx.compose.material3 is deliberately NOT added: the
+    // Compose for TV guide warns against mixing it with tv-material.
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    implementation(composeBom)
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.tv:tv-material:1.1.0")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+
+    // androidx.core is used directly (SharedPreferences.edit, Drawable.toBitmap,
+    // String.toUri), so it is declared rather than taken from whatever the
+    // libraries above pull in. 1.19.1 (Google Maven).
+    implementation("androidx.core:core-ktx:1.19.1")
+
+    // QR code for "Send from phone" (docs/send-from-phone.md). zxing core 3.5.4:
+    // latest on Maven Central (2026-11-16), Apache-2.0, no runtime
+    // dependencies, no OSV advisories.
+    implementation("com.google.zxing:core:3.5.4")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Local JVM unit tests (src/test; developer.android.com/training/testing/local-tests).
+    // JUnit 4.13.2: latest JUnit 4 on Maven Central (2026-11-29), the runner
+    // AGP's local tests use by default. No Android framework is needed: the
+    // tested code is plain Kotlin and java.io.
+    testImplementation("junit:junit:4.13.2")
+}

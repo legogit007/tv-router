@@ -1,0 +1,125 @@
+package tvroute
+
+// Tunnel watch: notices a WireGuard country that stopped answering.
+//
+// A tunnel that once completed a handshake can't be called connected for
+// good: its server may go away later. This watch notices that and logs it.
+//
+// Rule, from WireGuard's own timers (wireguard-go device/constants.go):
+// keys older than RejectAfterTime (180 s) can't carry data, and while a peer
+// has something to send without valid keys it sends a handshake initiation
+// every RekeyTimeout (5 s), for up to RekeyAttemptTime (90 s). wireguard-go
+// counts every successful send, handshakes included, in tx_bytes
+// (Peer.SendBuffers). So a tunnel whose last handshake is missing or older
+// than 180 s and whose tx_bytes kept growing for notRespondingAfter is
+// trying and getting no answer. An idle tunnel sends nothing and is never
+// flagged, however old its handshake. If the TV's own network is down,
+// sends fail, tx_bytes doesn't grow, and nothing is flagged either.
+//
+// It reports a log line when a country stops answering and when it answers
+// again, and NotResponding in StatusJSON. WireGuard keeps retrying by itself
+// whenever the apps send. A silent country's server name is also looked up
+// again, and it can move to a spare config (spares.go).
+
+import (
+	"time"
+
+	"golang.zx2c4.com/wireguard/device"
+)
+
+const rejectAfterSec = int64(device.RejectAfterTime / time.Second)
+
+// Package variables so tests can run the watch quickly.
+var (
+	tunnelWatchEvery   = 5 * time.Second
+	notRespondingAfter = 20 * time.Second // four handshake attempts
+)
+
+// tunnelHealth follows one tunnel between samples. Used by one goroutine.
+type tunnelHealth struct {
+	lastTx     int64
+	trying     time.Time // first sample that sent without a fresh handshake; zero if none
+	down       bool
+	downAt     time.Time // when down last became true
+	lastLookup time.Time // last server-name lookup while down (spares.go); zero if none
+}
+
+// update takes one sample (handshake age in seconds, -1 for none; bytes sent)
+// and reports whether down changed.
+func (h *tunnelHealth) update(now time.Time, hsAge, tx int64) (changed bool) {
+	sent := tx > h.lastTx
+	h.lastTx = tx
+	if hsAge >= 0 && hsAge < rejectAfterSec {
+		h.trying = time.Time{}
+		h.lastLookup = time.Time{}
+		if h.down {
+			h.down = false
+			return true
+		}
+		return false
+	}
+	if sent && h.trying.IsZero() {
+		h.trying = now
+	}
+	if !h.down && !h.trying.IsZero() && now.Sub(h.trying) >= notRespondingAfter {
+		h.down = true
+		h.downAt = now
+		return true
+	}
+	return false
+}
+
+// watchTunnels samples every WireGuard tunnel until stop is closed.
+func (r *Router) watchTunnels(stop <-chan struct{}) {
+	defer r.wg.Done()
+	defer func() {
+		if p := recover(); p != nil {
+			r.logf("tunnel watch stopped: %v", p)
+		}
+	}()
+	health := map[*tunnel]*tunnelHealth{}
+	tick := time.NewTicker(tunnelWatchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+		r.mu.Lock()
+		tuns := make([]*tunnel, 0, len(r.tuns))
+		for _, t := range r.tuns {
+			if t.dev != nil { // the direct exit has no WireGuard peer
+				tuns = append(tuns, t)
+			}
+		}
+		r.mu.Unlock()
+		now := time.Now()
+		seen := make(map[*tunnel]bool, len(tuns))
+		for _, t := range tuns {
+			seen[t] = true
+			h := health[t]
+			if h == nil {
+				h = &tunnelHealth{}
+				health[t] = h
+			}
+			hs, _, tx := deviceStats(t.dev)
+			if h.update(now, hs, tx) {
+				t.notResponding.Store(h.down)
+				if h.down {
+					r.logf("[%s] not responding: sent for %d s with no WireGuard handshake reply", t.country, int(now.Sub(h.trying).Seconds()))
+				} else {
+					r.logf("[%s] responding again", t.country)
+				}
+			}
+			if h.down {
+				r.recoverSilent(t, h, now)
+			}
+		}
+		for t := range health {
+			if !seen[t] {
+				delete(health, t) // removed or replaced tunnel
+			}
+		}
+	}
+}

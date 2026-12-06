@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to TV Router. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change
+how things work.
+
+## [Unreleased]
+
+## [0.19.0] - 2026-12-06
+
+### Changed
+- New package name, `io.github.legogit007.tvrouter`. Android treats it as a new
+  app: install it alongside or instead of the old build, then import your
+  configs again (they were encrypted for the old app and can't be moved).
+  The adb import address is now `content://io.github.legogit007.tvrouter.import/`.
+- Faster on the TV: the app ships its own baseline profile, and updates installed
+  with `scripts/sign-and-install.sh` are compiled at install instead of overnight.
+- The helper scripts moved to `scripts/`, read the package name from the build,
+  and take their SDK, JDK and keystore paths from the environment when set.
+- Moving Up or Down a list shows the focus highlight at once and builds the right
+  pane a frame later, so holding a key no longer lags.
+
+### Fixed
+- Turning routing off could hang if it happened just as the router's idle-flow
+  cleanup was starting another round.
+
+## 0.18.2 - 2026-12-03
+
+### Added
+- Spare configs: a country can hold up to four spare WireGuard configs. If its
+  server stops answering, its apps move to the next spare by themselves.
+- Server names are looked up again when a server stops answering, so a
+  dynamic-DNS name that moved to a new address keeps working.
+- Optional daily download of the HaGeZi lists over HTTPS (off by default).
+
+## 0.18.1 - 2026-12-03
+
+### Changed
+- Ad jump works for YouTube in your app list on any connection, routing on or off.
+- Recently blocked sites are listed on each app's pane; you can allow a site
+  there for every app.
+
+## 0.18.0 - 2026-12-01
+
+### Changed
+- Send from phone is a plain http page that encrypts the config on the phone
+  before sending it, so phones no longer show a certificate warning.
+
+### Fixed
+- Uploads from real phone browsers were refused with 403.
+
+## 0.17.9 - 2026-12-01
+
+### Added
+- Exit-IP log: Diagnostics shows the exit address each country's tunnel used.
+
+## Earlier versions (0.5.0 – 0.17.8, November 2026)
+
+### Added
+- First TV interface (Compose for TV): two panes, a country per app.
+- Configs encrypted with an Android Keystore key; backups and device-to-device
+  transfer blocked.
+- Send from phone: import a WireGuard config by scanning a QR code.
+- Ad and tracker blocking with the HaGeZi Multi PRO list and TV Router's own
+  lists, at a level per app (Off, Trackers, Trackers and ads). Encrypted DNS,
+  DNS over QUIC and other ways around the filter are closed.
+- Blocking for apps without a country: they're filtered and leave over the
+  normal connection (off by default).
+- Ad jump for YouTube.
+- Signed blocklist updates over adb.
+- Local network access, so routed apps can still cast on the home network.
+- Privacy check, Permissions pane, speed test per country, and Find new
+  trackers (off by default).
+- Own colour scheme, a status pill in the header, and the logo.
+- Restart after a crash.
+
+The first versions were a prototype: a Go router bound to Android with
+gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
+and the leak rule (an app whose country can't connect gets no network).
+
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/legogit007/tv-router/releases/tag/v0.19.0

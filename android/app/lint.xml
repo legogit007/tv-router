@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- androidx.lifecycle's bundled lint checks are built for an older lint
+         API and are skipped. They only cover lifecycle "whenStarted" and
+         repeatOnLifecycle calls, which this app doesn't use. -->
+    <issue id="ObsoleteLintCustomCheck" severity="ignore" />
+    <!-- TV app: native code is ARM-only on purpose (Android TV devices are ARM;
+         see abiFilters in build.gradle.kts). ChromeOS isn't a target. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+</lint>

@@ -1,0 +1,133 @@
+package tvroute
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+const appStitchRule = "uid=10001;mode=noh2;hosts=vod-origin-cdn.example"
+
+var (
+	adSession = []string{"http/1.1"}       // an app's MediaTailor session client
+	videoPlay = []string{"h2", "http/1.1"} // its video player
+)
+
+func stitchCount(t *testing.T, r *Router) int64 {
+	t.Helper()
+	var s BlockStatus
+	if err := json.Unmarshal([]byte(r.BlockStatusJSON()), &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range s.Apps {
+		if a.UID == 10001 {
+			return a.Stitch
+		}
+	}
+	return 0
+}
+
+func TestStitchRuleRefusesAdSessionOnlyAtAdsLevel(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if err := r.SetStitchRules(appStitchRule); err != nil {
+		t.Fatal(err)
+	}
+	// Default level (Trackers): the rule waits.
+	if sendHello(t, r, tn, h, 44000, "vod-origin-cdn.example", adSession) {
+		t.Fatal("rule applied at the Trackers level")
+	}
+	if err := r.SetAppLevels("10001=2"); err != nil {
+		t.Fatal(err)
+	}
+	if !sendHello(t, r, tn, h, 44001, "vod-origin-cdn.example", adSession) {
+		t.Fatal("ad-session client not refused at Trackers and ads")
+	}
+	if sendHello(t, r, tn, h, 44002, "vod-origin-cdn.example", videoPlay) {
+		t.Fatal("video client refused")
+	}
+	if sendHello(t, r, tn, h, 44003, "other.example", adSession) {
+		t.Fatal("other host refused")
+	}
+	if got := stitchCount(t, r); got != 1 {
+		t.Fatalf("stitch count %d, want 1", got)
+	}
+	// Paused or Off: nothing is inspected.
+	if err := r.SetAppLevels("10001=0"); err != nil {
+		t.Fatal(err)
+	}
+	if sendHello(t, r, tn, h, 44004, "vod-origin-cdn.example", adSession) {
+		t.Fatal("rule applied at the Off level")
+	}
+	// Removing the rules turns it off.
+	if err := r.SetAppLevels("10001=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetStitchRules(""); err != nil {
+		t.Fatal(err)
+	}
+	if sendHello(t, r, tn, h, 44005, "vod-origin-cdn.example", adSession) {
+		t.Fatal("rule still on after removal")
+	}
+}
+
+func TestStitchGuardPausesAfterTooManyRefusals(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if err := r.SetStitchRules(appStitchRule); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetAppLevels("10001=2"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range stitchMaxRefusals {
+		if !sendHello(t, r, tn, h, uint16(44100+i), "vod-origin-cdn.example", adSession) {
+			t.Fatalf("refusal %d not made", i)
+		}
+	}
+	if r.ab.stitch.pausedUntil(10001) != 0 {
+		t.Fatal("paused too early")
+	}
+	// One more within the window: the guard pauses the rule and lets it through.
+	if sendHello(t, r, tn, h, 44200, "vod-origin-cdn.example", adSession) {
+		t.Fatal("guard didn't pause the rule")
+	}
+	if r.ab.stitch.pausedUntil(10001) == 0 {
+		t.Fatal("pause not reported")
+	}
+	if sendHello(t, r, tn, h, 44201, "vod-origin-cdn.example", adSession) {
+		t.Fatal("refused while paused")
+	}
+	// Once the pause has passed, the rule works again.
+	r.ab.stitch.mu.Lock()
+	r.ab.stitch.guard[10001].offUntil = 1
+	r.ab.stitch.mu.Unlock()
+	if !sendHello(t, r, tn, h, 44202, "vod-origin-cdn.example", adSession) {
+		t.Fatal("rule didn't come back after the pause")
+	}
+}
+
+func TestSetStitchRulesRejectsBadSpecs(t *testing.T) {
+	r, tn, h := labRouter(t, fullConf)
+	if err := r.SetStitchRules(appStitchRule); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"uid=10001;hosts=a.example",            // no mode
+		"uid=10001;mode=trace;hosts=a.example", // trace is experiment-only
+		"mode=noh2;hosts=a.example",            // no uid
+		"uid=99;mode=noh2;hosts=a.example",     // system uid
+		"uid=10001;mode=noh2;hosts=localhost",  // not a domain
+		"uid=10001;mode=noh2",                  // no hosts
+		appStitchRule + "\n" + appStitchRule,   // duplicate
+		"nonsense",
+	} {
+		if err := r.SetStitchRules(s); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+	// A rejected spec leaves the previous rules in place.
+	if err := r.SetAppLevels("10001=2"); err != nil {
+		t.Fatal(err)
+	}
+	if !sendHello(t, r, tn, h, 44300, "vod-origin-cdn.example", adSession) {
+		t.Fatal("previous rules lost after a rejected spec")
+	}
+}

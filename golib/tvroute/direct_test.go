@@ -1,0 +1,305 @@
+package tvroute
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+// directLab stands in for the normal network: dials to "public" test
+// addresses go to servers on 127.0.0.1, and every dial is recorded.
+type directLab struct {
+	mu    sync.Mutex
+	to    map[string]string // "203.0.113.53:53" -> "127.0.0.1:port"
+	dials []string
+}
+
+func (l *directLab) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	l.mu.Lock()
+	l.dials = append(l.dials, network+" "+address)
+	target, ok := l.to[network+" "+address]
+	l.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("lab: no server for %s %s", network, address)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, network, target)
+}
+
+func (l *directLab) dialed(s string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, d := range l.dials {
+		if d == s {
+			return true
+		}
+	}
+	return false
+}
+
+// startLabServers starts an HTTP server answering body and a UDP echo
+// server prefixing replies with tag, both on 127.0.0.1.
+func startLabServers(t *testing.T, body, tag string) (httpAddr, udpAddr string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	uc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = uc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := uc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = uc.WriteTo(append([]byte(tag+":"), buf[:n]...), from)
+		}
+	}()
+	return ln.Addr().String(), uc.LocalAddr().String()
+}
+
+func labOpts(l *directLab) directOpts {
+	o := defaultDirectOpts()
+	o.dial = l.dial
+	return o
+}
+
+func TestDirectExit(t *testing.T) {
+	httpA, udpA := startLabServers(t, "home", "dns1")
+	_, udpB := startLabServers(t, "", "dns2")
+	lab := &directLab{to: map[string]string{
+		"tcp 198.51.100.7:80": httpA,
+		"udp 203.0.113.53:53": udpA,
+		"udp 203.0.113.54:53": udpB,
+		"udp 192.168.1.1:53":  udpA, // the home router's DNS, asked directly
+		"tcp 192.168.1.20:80": httpA,
+	}}
+	owner := fakeOwner{80: 10001, 53: 10001}
+	r := NewRouter(nil, owner)
+	defer r.Stop()
+
+	if err := r.SetUidMap("10001=" + DirectExit); err == nil {
+		t.Fatal("mapping to the direct exit before it runs should fail")
+	}
+	dns := []netip.Addr{netip.MustParseAddr("203.0.113.53"), netip.MustParseAddr("192.168.1.1")}
+	if err := r.setDirect(dns, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Countries(); got != "" {
+		t.Errorf("Countries() = %q, want the direct exit left out", got)
+	}
+	if got := r.MTU(); got <= 0 || got > 1500 {
+		t.Errorf("MTU() = %d with only the direct exit", got)
+	}
+
+	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.startWithDevice(hostTun); err != nil {
+		t.Fatal(err)
+	}
+	get := func(url string) (string, error) {
+		c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: apps.DialContext, DisableKeepAlives: true}}
+		resp, err := c.Get(url)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		return string(b), err
+	}
+	dnsAsk := func(server string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, err := apps.DialContext(ctx, "udp", net.JoinHostPort(server, "53"))
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := c.Write([]byte("q")); err != nil {
+			return "", err
+		}
+		b := make([]byte, 100)
+		n, err := c.Read(b)
+		return string(b[:n]), err
+	}
+
+	// A public address goes out over the "normal network".
+	if got, err := get("http://198.51.100.7/"); err != nil || got != "home" {
+		t.Errorf("public address: got %q, %v", got, err)
+	}
+	// DNS to the VPN DNS address goes to the first DNS server, and the reply
+	// comes back from the VPN DNS address.
+	if got, err := dnsAsk(DNSIPv4); err != nil || got != "dns1:q" {
+		t.Errorf("VPN DNS: got %q, %v", got, err)
+	}
+	// DNS straight to the home router's resolver is allowed (it is one of
+	// the network's DNS servers); other home-network addresses are not.
+	if got, err := dnsAsk("192.168.1.1"); err != nil || got != "dns1:q" {
+		t.Errorf("home DNS server: got %q, %v", got, err)
+	}
+	began := time.Now()
+	if got, err := get("http://192.168.1.20/"); err == nil {
+		t.Errorf("home-network address reached: %q", got)
+	} else if time.Since(began) > 2*time.Second {
+		t.Errorf("home-network address refused only after %v, want a fast RST", time.Since(began))
+	}
+	if lab.dialed("tcp 192.168.1.20:80") {
+		t.Error("the direct exit dialed a home-network address")
+	}
+
+	// New DNS servers apply in place, without replacing the exit.
+	r.mu.Lock()
+	before := r.tuns[DirectExit]
+	r.mu.Unlock()
+	if err := r.setDirect([]netip.Addr{netip.MustParseAddr("203.0.113.54")}, false, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	after := r.tuns[DirectExit]
+	r.mu.Unlock()
+	if before != after {
+		t.Error("a DNS change replaced the exit")
+	}
+	if got, err := dnsAsk(DNSIPv4); err != nil || got != "dns2:q" {
+		t.Errorf("after the DNS change: got %q, %v", got, err)
+	}
+
+	var s Status
+	if err := json.Unmarshal([]byte(r.StatusJSON()), &s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Tunnels) != 0 || s.Direct == nil || s.Direct.Country != DirectExit || s.Direct.Flows == 0 || s.Direct.IPv6 || s.DirectRefused == 0 {
+		t.Errorf("status = %+v, direct = %+v", s, s.Direct)
+	}
+	if a := s.Apps; len(a) != 1 || a[0].UID != 10001 || a[0].RxBytes == 0 || a[0].TxBytes == 0 {
+		t.Errorf("app counters = %+v", a)
+	}
+
+	// Turning IPv6 on replaces the exit; traffic keeps working through the new one.
+	if err := r.setDirect([]netip.Addr{netip.MustParseAddr("203.0.113.53")}, true, labOpts(lab)); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	v6 := r.tuns[DirectExit].addr6.IsValid()
+	r.mu.Unlock()
+	if !v6 {
+		t.Error("IPv6 not turned on")
+	}
+	if got, err := get("http://198.51.100.7/"); err != nil || got != "home" {
+		t.Errorf("after replacing the exit: got %q, %v", got, err)
+	}
+
+	// Removing it drops the app's traffic (nothing reaches the network) and
+	// forgets its mapping.
+	r.RemoveDirect()
+	r.RemoveDirect() // a second call is harmless
+	if got, err := get("http://198.51.100.7/"); err == nil {
+		t.Errorf("traffic after RemoveDirect: %q", got)
+	}
+	r.mu.Lock()
+	_, mapped := r.uids[10001]
+	r.mu.Unlock()
+	if mapped {
+		t.Error("uid still mapped to the removed exit")
+	}
+}
+
+func TestDirectExitNotACountry(t *testing.T) {
+	r := NewRouter(nil, fakeOwner{})
+	defer r.Stop()
+	if err := r.AddTunnel(DirectExit, "[Interface]\n"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("AddTunnel(%q) = %v, want reserved", DirectExit, err)
+	}
+	if err := r.SetDirect("", false); err == nil {
+		t.Error("SetDirect with no DNS server should fail")
+	}
+	if err := r.SetDirect("8.8.8.8, nonsense", false); err == nil {
+		t.Error("SetDirect with a bad DNS server should fail")
+	}
+	if err := r.SetDirect("fe80::1%wlan0, 192.168.1.1, 192.168.1.1", true); err != nil {
+		t.Fatal(err)
+	}
+	r.Rebind() // must skip the direct exit (it has no WireGuard device)
+}
+
+func TestParseDNSServers(t *testing.T) {
+	got, err := parseDNSServers(" 192.168.1.1,fe80::1%wlan0 ,192.168.1.1,::ffff:1.1.1.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := joinAddrs(got); s != "192.168.1.1, fe80::1%wlan0, 1.1.1.1" {
+		t.Errorf("got %s", s)
+	}
+	for _, bad := range []string{"", " , ", "0.0.0.0", "224.0.0.251", "1.2.3"} {
+		if _, err := parseDNSServers(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestIsPublic(t *testing.T) {
+	for a, want := range map[string]bool{
+		"1.1.1.1": true, "198.51.100.7": true, "2606:4700::1111": true, "::ffff:8.8.8.8": true,
+		"10.0.0.1": false, "172.16.0.1": false, "192.168.1.1": false, "fd00::1": false,
+		"127.0.0.1": false, "::1": false, "169.254.1.1": false, "fe80::1": false,
+		"224.0.0.251": false, "ff02::fb": false, "255.255.255.255": false, "0.0.0.0": false,
+		DNSIPv4: false, HostIPv4: false,
+		// Special-purpose ranges netip still calls global unicast.
+		"0.1.2.3": false, "100.64.0.1": false, "100.127.255.254": false, "100.63.255.255": true, "100.128.0.1": true,
+		"192.0.0.9": false, "198.18.0.1": false, "198.19.255.255": false, "198.20.0.1": true, "240.0.0.1": false,
+		// NAT64 well-known prefix: judged by the IPv4 address inside it.
+		"64:ff9b::808:808": true, "64:ff9b::c0a8:101": false, "64:ff9b::a00:1": false, "64:ff9b::6440:1": false,
+	} {
+		if got := isPublic(netip.MustParseAddr(a)); got != want {
+			t.Errorf("isPublic(%s) = %v, want %v", a, got, want)
+		}
+	}
+}
+
+// FuzzDirectExit feeds arbitrary packets from a filtered app into the
+// direct exit (gVisor stack included). Nothing may panic or hang; the lab
+// network has no servers, so every dial fails.
+func FuzzDirectExit(f *testing.F) {
+	f.Add([]byte{0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 111, 0, 2, 198, 51, 100, 7, 0x9c, 0x40, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 0x02, 0xff, 0xff, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r := NewRouter(nil, ownerAll(10001))
+		defer r.Stop()
+		if err := r.setDirect([]netip.Addr{netip.MustParseAddr("203.0.113.53")}, true, labOpts(&directLab{})); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetUidMap("10001=" + DirectExit); err != nil {
+			t.Fatal(err)
+		}
+		r.fromApps(slices.Clone(b))
+	})
+}
+
+// ownerAll says every flow belongs to uid.
+type ownerAll int
+
+func (o ownerAll) OwnerUid(int, string, int, string, int) int { return int(o) }

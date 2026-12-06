@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV Router mark: a solid TV screen with a route
+     cut out of it. The route comes in through the bottom edge and splits; the
+     right branch ends in a green node (routed and connected).
+     Original artwork. Geometry and path data come from branding/paths.swift.
+     108dp canvas. All ink is inside a circle of radius 23 around the centre,
+     well inside the 66dp safe circle and Google TV's 72dp visible circle.
+     The route is a real hole, so the background layer shows through and the
+     monochrome layer (alpha only) keeps the same shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Screen 42 x 28, corner radius 7, minus the 4.5dp route and the node ring -->
+    <path android:fillColor="#A8C7FA"
+        android:pathData="M75,47L75,61C75,64.866 71.866,68 68,68L56.25,68L56.25,58.932L61.046,54.136C61.651,54.373 62.311,54.5 63,54.5C66.038,54.5 68.5,52.038 68.5,49C68.5,45.962 66.038,43.5 63,43.5C59.962,43.5 57.5,45.962 57.5,49C57.5,49.689 57.627,50.349 57.864,50.954L54,54.818L46.591,47.409C45.712,46.53 44.288,46.53 43.409,47.409C42.53,48.288 42.53,49.712 43.409,50.591L51.75,58.932L51.75,68L40,68C36.134,68 33,64.866 33,61L33,47C33,43.134 36.134,40 40,40L68,40C71.866,40 75,43.134 75,47Z" />
+    <!-- Green node, r = 3.25 -->
+    <path android:fillColor="#8EE3A6"
+        android:pathData="M66.25,49C66.25,50.795 64.795,52.25 63,52.25C61.205,52.25 59.75,50.795 59.75,49C59.75,47.205 61.205,45.75 63,45.75C64.795,45.75 66.25,47.205 66.25,49Z" />
+</vector>

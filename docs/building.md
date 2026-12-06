@@ -1,0 +1,208 @@
+# Building TV Router
+
+TV Router has two parts: a Go library (`golib/`) that does the routing, bound to
+Android with gomobile, and the Android TV app (`android/`). These steps build
+both, run the checks CI runs, then sign and install the app on a TV.
+
+## Toolchain
+
+| Tool | Version |
+|---|---|
+| Go | the `toolchain` in `golib/go.mod` (newer Go downloads it itself) |
+| JDK | 21; Android Studio's bundled JDK works |
+| Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
+| gomobile and gobind | `go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind` from `golib/` (the version pinned in `go.mod`), then `gomobile init` |
+| Gradle | the wrapper in `android/` (version and checksum pinned) |
+
+The environment, with Android Studio's default paths on macOS (adjust for your
+system):
+
+```bash
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+export PATH="$JAVA_HOME/bin:$PATH:$ANDROID_HOME/platform-tools:$(go env GOPATH)/bin"
+```
+
+## 1. Checks
+
+The same checks run in CI on every pull request.
+
+```bash
+cd golib && go vet ./... && go test -race -count=1 ./... && golangci-lint run
+```
+
+```bash
+cd golib && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+```
+
+Fuzz the parsers that read untrusted input (configs, DNS and the phone upload)
+before a release:
+
+```bash
+cd golib && go test -run=NONE -fuzz=FuzzParseAndRewrite -fuzztime=180s ./tvroute && go test -run=NONE -fuzz=FuzzDirectExit -fuzztime=180s ./tvroute && go test -run=NONE -fuzz='^FuzzParse$' -fuzztime=180s ./internal/wgconf && go test -run=NONE -fuzz=FuzzReadForm -fuzztime=180s ./phonesend
+```
+
+## 2. Build the Go library
+
+`-trimpath` and `-ldflags="-s -w"` keep file paths and debug information out of
+the library. gomobile still records the folder it builds in, so build from a
+neutral folder rather than your home directory:
+
+```bash
+rm -rf /tmp/tvrouter-build && mkdir -p /tmp/tvrouter-build && cp -R golib /tmp/tvrouter-build/ && (cd /tmp/tvrouter-build/golib && gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" -o ../golib.aar ./wgprobe ./tvroute ./phonesend) && mkdir -p android/app/libs && cp /tmp/tvrouter-build/golib.aar android/app/libs/golib.aar && rm -rf /tmp/tvrouter-build
+```
+
+`golib.aar` is a build output and is ignored by git.
+
+## 3. Build the app
+
+```bash
+cd android && ./gradlew assembleRelease lintRelease testDebugUnitTest
+```
+
+Gradle checks every downloaded dependency against
+`android/gradle/verification-metadata.xml` and the Gradle download against
+`distributionSha256Sum` in `gradle-wrapper.properties`. A mismatch fails the
+build. Don't regenerate the file to make the error go away; find out why the
+checksum changed. After deliberately changing a dependency, regenerate it and
+review the diff:
+
+```bash
+cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest
+```
+
+`./gradlew assembleDebug -Pe2e` builds a debug copy with its own application
+id (`….e2e`), so it installs next to a release build for testing.
+
+### Release checks
+
+- Lint reports no errors.
+- The release build contains no verbose, debug or info logging (prints `0`):
+
+  ```bash
+  d=$(mktemp -d) && unzip -qo android/app/build/outputs/apk/release/app-release-unsigned.apk 'classes*.dex' -d "$d" && for f in "$d"/classes*.dex; do "$ANDROID_HOME/build-tools/36.0.0/dexdump" -d "$f"; done | grep -cE 'Landroid/util/Log;\.(v|d|i):'; rm -rf "$d"
+  ```
+
+- The APK contains no local paths or user names (no output means clean):
+
+  ```bash
+  d=$(mktemp -d) && unzip -qo android/app/build/outputs/apk/release/app-release-unsigned.apk -d "$d" && grep -rlaiE "$(whoami)|/Users/|/home/|/opt/homebrew" "$d"; rm -rf "$d"
+  ```
+
+- `aapt2 dump badging` shows no `application-debuggable`.
+- The only exported components are the launcher activity, `RouterVpnService`
+  (guarded by `BIND_VPN_SERVICE`), `BootReceiver`, `ImportProvider` (shell or
+  root only) and androidx's `ProfileInstallReceiver` (guarded by
+  `android.permission.DUMP`).
+- `versionCode` and `versionName` in `android/app/build.gradle.kts` are raised.
+
+## 4. Sign
+
+Release builds are left unsigned, so no signing details live in the
+repository. Create a key once, keep it outside the project, and back it up: an
+update signed with a different key won't install over the old one, and
+uninstalling deletes the stored configs.
+
+```bash
+mkdir -p ~/.tvrouter && chmod 700 ~/.tvrouter && keytool -genkeypair -v -keystore ~/.tvrouter/release.jks -alias tvrouter -keyalg RSA -keysize 4096 -validity 9125
+```
+
+`scripts/sign-and-install.sh` signs the APK, installs it on the connected TV
+and compiles it with its baseline profile. apksigner asks for the keystore
+password; it's never stored. The keystore path, alias and output can be
+changed with `TVROUTER_KEYSTORE`, `TVROUTER_KEY_ALIAS` and
+`TVROUTER_SIGNED_APK`. To sign by hand:
+
+```bash
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks ~/.tvrouter/release.jks --ks-key-alias tvrouter --out ~/.tvrouter/tvrouter-release.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+```bash
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ~/.tvrouter/tvrouter-release.apk
+```
+
+```bash
+"$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 ~/.tvrouter/tvrouter-release.apk | tail -1
+```
+
+A build you sign yourself has a different signature from an official release,
+so it installs alongside or instead of one, never as an update to it.
+
+## 5. Install and import configs
+
+```bash
+adb install -r ~/.tvrouter/tvrouter-release.apk
+```
+
+Besides Send from phone ([how it works](send-from-phone.md)), configs can be
+pushed over adb. Name the file after the country code; the app validates and
+encrypts it, and nothing is written to the TV in plain text:
+
+```bash
+adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/IN' < IN.conf
+```
+
+Spare configs for a country already imported (up to four), and removing all of
+a country's spares:
+
+```bash
+adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/spare/IN' < IN-2.conf
+```
+
+```bash
+adb shell content delete --uri content://io.github.legogit007.tvrouter.import/spare/IN
+```
+
+Delete the `.conf` files from your computer afterwards.
+
+## 6. Signed blocklist updates
+
+The blocklists ship inside the APK. A signed bundle replaces them without a new
+APK. It's signed with a key you keep (`listsign keygen`) and checked on the TV
+against `android/app/src/main/assets/blocklists/update-key.pub`, so a fork
+needs its own key and public key.
+
+Every list has its own version (the `# Version:` line at its top). The TV takes
+a bundle only if at least one list in it is newer than the one in use and none
+is older, and rejects it unchanged if a signature or hash is wrong or a list is
+suspiciously small.
+
+HaGeZi's current lists plus TV Router's own:
+
+```bash
+cd golib && go run ./cmd/listsign build -key ~/.tvrouter/lists.key -fetch -out ~/.tvrouter/lists.tvrl
+```
+
+Only TV Router's own lists, after editing one in
+`android/app/src/main/assets/blocklists/` and raising its `# Version:` line:
+
+```bash
+cd golib && go run ./cmd/listsign build -key ~/.tvrouter/lists.key -own-only -out ~/.tvrouter/lists.tvrl
+```
+
+Send it to the TV:
+
+```bash
+adb shell 'content write --uri content://io.github.legogit007.tvrouter.import/lists' < ~/.tvrouter/lists.tvrl
+```
+
+The TV shows whether the update was used, and Diagnostics › How it works shows
+each list's version.
+
+## 7. Check on the TV
+
+`scripts/test-on-tv.sh before` checks the install, routing, start time and
+memory over adb. After playing each routed app for a while,
+`scripts/test-on-tv.sh after` reads the blocked counts and the log. Both only
+read.
+
+- Countries lists the imported countries, and each app shows its country.
+- Diagnostics › Routing status shows a handshake for each country and
+  `dropped 0`.
+- Changing an app's country while it plays keeps the VPN up, and the app's exit
+  IP moves to the new country.
+- After a power cycle, routing comes back on by itself.
+- Send from phone: the page opens on the phone without a certificate warning;
+  the TV asks before importing, with focus on Don't import; leaving the screen
+  closes the port.

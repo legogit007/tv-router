@@ -1,0 +1,11 @@
+# TV Router's own code, compiled ahead of time when the app is installed.
+#
+# Compose and the other libraries ship their own rules (merged by AGP into
+# assets/dexopt/baseline.prof); these add the app's code, which otherwise
+# runs interpreted and JIT-compiled after every install or update until
+# Android's daily idle compile (bg-dexopt) has seen it in use. The app is
+# small, so all of it is listed rather than a recorded user journey.
+# Format: developer.android.com/topic/performance/baselineprofiles/manually-create-measure
+# (wildcard rules, as in "HSPLandroidx/compose/ui/layout/**->**(**)**").
+HSPLio/github/legogit007/tvrouter/**->**(**)**
+Lio/github/legogit007/tvrouter/**;

@@ -1,0 +1,117 @@
+# Send from phone: design and threat model
+
+Send from phone moves a WireGuard config from a phone to the TV over the home
+network, without a companion app and without typing a key on a remote. The
+config is encrypted on the phone before it leaves, and nothing is stored until
+someone confirms on the TV.
+
+## How it works
+
+1. On the TV, **Countries › Send from phone** starts a short-lived http server
+   on the TV's own Wi-Fi or Ethernet address and shows a QR code, the address,
+   two steps and a countdown. The TV shows when a phone has opened the page.
+2. On the phone, scanning the QR code opens a page in the browser. You pick or
+   paste a WireGuard `.conf` file. The page checks that it looks like a
+   WireGuard config, suggests a country from a two-letter code in the file
+   name (`IN` in `tv-IN-12.conf`), and lists the countries already on the TV.
+   **Send to TV** encrypts the country and config on the phone and sends only
+   the encrypted blob.
+3. The TV shows the country, the server endpoint and the interface address from
+   the file, with focus on **Don't import**. Only **Import** stores it. For a
+   country the TV already has, the choices are **Replace it** and **Add as a
+   spare**. The phone shows the outcome as soon as you answer.
+4. The server stops when you leave the screen or the app, after 10 minutes,
+   after 10 bad requests, or 2 minutes after the 10th config.
+
+Any current phone browser with JavaScript works.
+
+## Why plain http with encryption in the page
+
+Browsers only trust certificates for public names, so an https page served
+from a TV's LAN address always shows a certificate warning, and some phones
+won't get past it. A plain http page on a private address opens without a
+warning in current browsers. The config's confidentiality comes from
+encryption in the page instead of from TLS.
+
+`http://192.168.x.x` is not a secure context, so WebCrypto (`crypto.subtle`)
+isn't available. The page uses [TweetNaCl-js](https://github.com/dchest/tweetnacl-js)
+1.0.3, which needs only `crypto.getRandomValues()`. It's embedded byte for byte
+as published on npm and allowed by a CSP hash.
+
+## Encryption
+
+- For each session the TV makes an X25519 key pair. The QR code is
+  `http://<ip>:<port>/<code>#k=<public key, base64url>`. A URL fragment is never
+  sent to a server (RFC 3986 §3.5), so the key in `#k=` never crosses the
+  network in a request. The page also carries the key in `data-key`, for an
+  address typed by hand.
+- If `#k=` and `data-key` differ, the page refuses to send. If TweetNaCl or
+  `getRandomValues` is missing, it says the browser can't encrypt.
+- For each upload the page makes a new key pair and a 24-byte random nonce and
+  seals the JSON `{"country","config"}` with `nacl.box` (X25519,
+  XSalsa20-Poly1305). It posts one multipart field, `sealed` = base64(ephemeral
+  public key ‖ nonce ‖ box).
+- The TV opens it with Go's `golang.org/x/crypto/nacl/box`. A blob for another
+  session, or a damaged one, is refused. Plain `country`, `file` or `text`
+  fields are refused, and the page's inputs have no `name`, so the page without
+  its script posts nothing readable.
+
+## Threat model
+
+Assets: the WireGuard **private key** in the config, and the **integrity of
+routing** (a planted config would send apps through someone else's server).
+
+| Attacker | Outcome |
+|---|---|
+| Anyone outside the home network | Can't reach the server: it binds only to the TV's private (RFC 1918) LAN address and refuses to start on a public one. |
+| Another device on the network, listening | Sees the page and the code in the address, but the config travels only sealed to the TV's session key. The key in `#k=` never travels in a request. |
+| Another device on the network, guessing | Needs the 128-bit code. Ten bad requests end the session. |
+| A listener who copies the code and sends its own config | Possible, because the code and the page's public key cross the network. The TV shows the sender's address, the country, the server and the tunnel address, and stores nothing without **Import**. Only import a file you just sent. |
+| A website open on the phone (CSRF, DNS rebinding) | Needs the code. `Host` must equal the TV's `ip:port`, and a foreign `Origin` or `Sec-Fetch-Site` is refused. |
+| An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere. Mitigations: the page refuses to send if its key differs from the `#k=` key in the QR code, the TV's confirmation shows the endpoint, and the window is 10 minutes while you watch. If you suspect this, revoke the WireGuard key where it was created. |
+| Someone who can see the TV screen | Gets the code and the key, but still needs **Import** on the TV. |
+| Another app on the TV | Can connect like a LAN device, with the same code requirement. Can't read the config store, which is app-private and encrypted with a Keystore key. |
+
+Residual risks:
+
+- Between upload and **Import**, the config is in plain text in the app's
+  memory, as with an adb import.
+- The phone keeps the `.conf` file it downloaded; the page reminds you to
+  delete it.
+
+## Implementation
+
+The receiver is the Go package `golib/phonesend`, built into `golib.aar`. Go's
+`net/http` is mature and fuzzed, where a hand-written HTTP parser in the app
+would be new attack surface.
+
+| Control | Value |
+|---|---|
+| Transport | http only; a TLS attempt fails at once |
+| Code | 16 random bytes (`crypto/rand`), base64url, in the URL path; compared in constant time |
+| Bind | One private IPv4 LAN address and a random port, taken from the active non-VPN Wi-Fi or Ethernet network |
+| Lifetime | 10 minutes, or until the screen or app is left, 10 bad requests, or 2 minutes after the 10th config |
+| Limits | Body 64 KiB, headers 8 KiB, 4 concurrent connections, header timeout 10 s, read and write 30 s, idle 30 s |
+| Parsing | Multipart read in memory, never to temporary files; country `^[A-Z]{2}$`; config checked by the same parser as the adb import; errors never contain key text |
+| Headers | `Content-Security-Policy: default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…' 'sha256-…'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
+| Same-origin check | `Origin` must be absent, `http://<ip:port>`, or `null` together with `Sec-Fetch-Site: same-origin`. `Sec-Fetch-Site`, when present, must be `same-origin` (`none` only for opening the page). `Referrer-Policy: same-origin` keeps browsers from sending `Origin: null` on uploads |
+| Endpoints | `/<code>`: the page (GET) and upload (POST). `/<code>/status?id=N`: GET, JSON `waiting`, `imported`, `declined` or `failed` |
+| One at a time | While a confirmation is open on the TV, further uploads get HTTP 409 |
+| Storage | Only after **Import**, in the same encrypted store as the adb import (AES-256-GCM, Android Keystore) |
+| Logs | Country and phone IP only, never config text |
+| Page | `page.css`, `page.js` and `tweetnacl-1.0.3.min.js`, embedded with `go:embed`. The script never uses `innerHTML` |
+
+On Android 17 and later, apps targeting API 37 need the runtime permission
+`ACCESS_LOCAL_NETWORK` to accept incoming connections. TV Router asks for it
+just before the server starts, and only on those versions.
+
+The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
+
+## Tests
+
+`golib/phonesend/phonesend_test.go` (run with `-race`) seals uploads exactly as
+`page.js` does. It covers the CSP hashes, refused plain fields, refused TLS,
+the origins real browsers and curl send, status reporting, wrong codes, busy
+sessions, bad countries and configs, oversize bodies, expiry and the upload
+limit. `FuzzReadForm` and `FuzzUnseal` fuzz the multipart reader and the
+unsealing.

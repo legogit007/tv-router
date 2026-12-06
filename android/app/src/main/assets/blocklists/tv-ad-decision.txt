@@ -1,0 +1,25 @@
+# Version: 2026.1122.0100.1
+# TV Router "Trackers and ads" list. Used only for apps set to "Trackers and
+# ads" on their app pane (the default level is "Trackers"). Ad-decision and
+# ad-stitching servers that HaGeZi Multi PRO doesn't list. Blocking them is
+# what can remove client-side-inserted ads, but some apps then refuse to play,
+# so it's chosen per app. Checked 2026-11-19 against HaGeZi Pro/Ultimate, OISD
+# big and AdGuard DNS.
+#
+# FreeWheel (Comcast) ad server: broadcaster and FAST apps
+fwmrm.net
+# Google IMA SDK loader and Dynamic Ad Insertion (stream stitching)
+imasdk.googleapis.com
+dai.google.com
+# SpringServe (CTV ad server)
+springserve.com
+# Yospace (server-side ad insertion)
+yospace.com
+# Brightline (interactive CTV ads)
+brightline.tv
+# Amazon ad system root (Pro lists some subdomains; root also covers Prime Video ads)
+amazon-adsystem.com
+# ITV's VAST ad server: every ITVX on-demand ad, sponsor bumper and promo, plus
+# their tracking. Blocking it removes the pre-roll and mid-rolls; the
+# programme plays through and live TV is unaffected.
+tom.itv.com

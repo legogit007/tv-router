@@ -1,0 +1,346 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">TV Router</string>
+
+    <!-- Left pane -->
+    <string name="routing">Routing</string>
+    <plurals name="routing_on">
+        <item quantity="one">On · %d country in use</item>
+        <item quantity="other">On · %d countries in use</item>
+    </plurals>
+    <string name="routing_off">Off</string>
+    <string name="routing_reconnecting">Reconnecting…</string>
+    <string name="routing_starting">Starting…</string>
+    <!-- Header status pill: glanceable state, always in words. -->
+    <string name="status_on">Routing on</string>
+    <string name="status_off">Routing off</string>
+    <plurals name="status_blocked">
+        <item quantity="one">Routing on · %d app blocked</item>
+        <item quantity="other">Routing on · %d apps blocked</item>
+    </plurals>
+
+    <!-- Messages shown on screen. Say what happened and what to do. -->
+    <string name="notice_dismiss">Dismiss</string>
+    <string name="notice_vpn_declined">Routing is off because the VPN request was cancelled. Select Routing again and choose OK to allow it.</string>
+    <string name="notice_need_country">Add a country first: open Countries and choose Send from phone.</string>
+    <string name="notice_no_app_country">Select an app under Your apps and choose a country, or keep it on the normal connection and choose a blocking level.</string>
+    <string name="notice_stopped_no_routes">Routing turned off because no app has a country or blocking on the normal connection any more.</string>
+    <string name="notice_routes_without_config">None of the countries your apps use has a config on this TV. Add one under Countries.</string>
+    <string name="notice_apps_not_installed">None of the apps with a country or blocking are installed any more, so routing didn\'t start.</string>
+    <string name="notice_countries_failed">%1$s couldn\'t connect. Apps using it are blocked, not leaked. Details are in Diagnostics.</string>
+    <string name="notice_start_failed">Routing couldn\'t start. Details are in Diagnostics.</string>
+    <string name="notice_vpn_not_allowed">Android didn\'t allow the VPN. Select Routing again and choose OK when asked.</string>
+    <string name="notice_update_failed">The change couldn\'t be applied, so the previous routing stays in place. Details are in Diagnostics.</string>
+    <string name="notice_revoked">Routing stopped because another VPN took over or the VPN permission was removed.</string>
+    <string name="notice_fgs_failed">Android didn\'t let routing run in the background. Open TV Router and select Routing again.</string>
+    <string name="notice_phone_failed">Couldn\'t open Send from phone: %1$s</string>
+
+    <string name="notice_no_settings_screen">This TV doesn\'t have that settings screen.</string>
+    <string name="notice_no_app_language">This TV can\'t set a language for one app. Change it inside the app, if it has a language option.</string>
+    <string name="notice_speed_routing_on">Turn routing off first: the speed test uses the same keys, and a key can\'t run twice at once.</string>
+
+    <!-- Live speed -->
+    <string name="blocked_privacy">Blocked · can see your location</string>
+    <string name="app_row_speed">%1$s · ↓ %2$s</string>
+    <string name="country_last_test">%1$s · last test %2$s</string>
+    <string name="country_on_spare">%1$s · on spare %2$d of %3$d</string>
+    <plurals name="country_spares">
+        <item quantity="one">%1$s · %2$d spare</item>
+        <item quantity="other">%1$s · %2$d spares</item>
+    </plurals>
+
+    <!-- Speed test -->
+    <string name="speed_test">Test speed</string>
+    <string name="speed_test_hint">Routing must be off</string>
+    <string name="speed_testing">Testing… one country at a time</string>
+    <string name="speed_result">%1$.1f Mbit/s (%2$d ms)</string>
+    <string name="speed_failed">failed (details in Diagnostics)</string>
+
+    <!-- Privacy check -->
+    <string name="privacy_check">Privacy check</string>
+    <string name="privacy_all_clear">All clear</string>
+    <plurals name="privacy_to_review">
+        <item quantity="one">%d thing to review</item>
+        <item quantity="other">%d things to review</item>
+    </plurals>
+    <string name="privacy_intro">Ways apps can find your real location. Select a row to change it.</string>
+    <string name="privacy_this_tv">This TV</string>
+    <string name="privacy_location">Location</string>
+    <string name="privacy_location_off">Off</string>
+    <string name="privacy_location_on">On · select to turn off</string>
+    <string name="privacy_time_zone">Time zone</string>
+    <string name="privacy_tz_ok">%1$s</string>
+    <string name="privacy_tz_mismatch">%1$s · not a routed country · select to change</string>
+    <string name="privacy_language_tv">TV language: %1$s</string>
+    <string name="privacy_no_routed_apps">No app has a country yet, so there\'s nothing to check per app.</string>
+    <string name="privacy_app_header">%1$s → %2$s</string>
+    <string name="privacy_app_access">Location and nearby devices</string>
+    <string name="privacy_app_access_none">No access</string>
+    <string name="privacy_app_access_has">Allowed: %1$s · select to remove</string>
+    <string name="privacy_perm_location">location</string>
+    <string name="privacy_perm_nearby">nearby Wi-Fi and Bluetooth devices</string>
+    <string name="privacy_app_language">App language</string>
+    <string name="privacy_app_language_hint">Suggested: %1$s</string>
+    <string name="privacy_network">Network</string>
+    <string name="privacy_network_off">Shown while routing is on.</string>
+    <string name="privacy_dns">DNS lookups through each app\'s country: %1$d</string>
+    <string name="privacy_dot">Bypassing encrypted DNS refused · %1$d</string>
+    <string name="privacy_ipv6_lan">IPv6 tunnelled or refused · home-network traffic blocked</string>
+    <string name="privacy_dropped">Packets dropped rather than leaked: %1$d</string>
+    <string name="privacy_strict_header">Strict mode</string>
+    <string name="privacy_strict">Block apps that can see location</string>
+    <string name="privacy_accounts">Services can also use your account\'s country, payment details and viewing history. No app on the TV can change those.</string>
+    <string name="privacy_ok">OK</string>
+    <string name="privacy_check_needed">Check</string>
+
+    <!-- Get started -->
+    <string name="get_started">Get started</string>
+    <plurals name="get_started_progress">
+        <item quantity="one">%1$d of %2$d steps done</item>
+        <item quantity="other">%1$d of %2$d steps done</item>
+    </plurals>
+    <string name="get_started_intro">Three steps to route your apps through other countries.</string>
+    <string name="step_country">1. Add a country</string>
+    <string name="step_country_todo">Send a WireGuard config from your phone</string>
+    <string name="step_country_done">Done · %1$s</string>
+    <string name="step_app">2. Give an app a country</string>
+    <string name="step_app_todo_add">Add an app, then choose its country</string>
+    <string name="step_app_todo_pick">Select one of your apps and choose a country</string>
+    <string name="step_app_done">Done</string>
+    <string name="step_routing">3. Turn on routing</string>
+    <string name="step_routing_todo">Android asks once for permission to run a VPN</string>
+    <string name="step_routing_done">Done · routing is on</string>
+    <string name="step_done_description">Done</string>
+    <string name="your_apps">Your apps</string>
+    <string name="normal_connection">Normal connection</string>
+    <string name="normal_connection_filtered">Normal connection · blocking on</string>
+    <string name="blocked_country">Blocked · %1$s isn\'t connected</string>
+    <string name="add_app">Add an app</string>
+    <string name="countries">Countries</string>
+    <string name="diagnostics">Diagnostics</string>
+
+    <!-- Routing pane -->
+    <string name="routing_explainer">While routing is on, each app you\'ve given a country connects through that country. Every other app uses your normal connection; those you set to a blocking level are filtered on the way.</string>
+    <string name="routing_leak_rule">If a country can\'t connect, its apps get no network instead of using your real location.</string>
+    <string name="blocking">Block ads and trackers</string>
+    <plurals name="blocking_on">
+        <item quantity="one">%1$d blocked</item>
+        <item quantity="other">%1$d blocked</item>
+    </plurals>
+    <string name="blocking_on_idle">Starts with routing</string>
+    <string name="blocking_explainer">Blocks known ad and tracking servers for apps with a country, and for apps on the normal connection that have a blocking level. It can\'t remove ads that come from the same servers as the video. If an app misbehaves, pause blocking for it.</string>
+    <string name="adjump">Jump past YouTube ads</string>
+    <string name="adjump_no_access">Needs notification access</string>
+    <string name="adjump_no_youtube">Add YouTube to use this</string>
+    <plurals name="adjump_on">
+        <item quantity="one">%1$d ad jumped</item>
+        <item quantity="other">%1$d ads jumped</item>
+    </plurals>
+    <string name="adjump_explainer">When a YouTube ad starts, TV Router moves the player to its end, including ads with no Skip button. Ads longer than a minute still show their Skip button. Notification access is used only to see what\'s playing.</string>
+    <!-- Find new trackers (golib/tvroute/candidates.go) -->
+    <string name="finder">Find new trackers</string>
+    <string name="finder_needs_blocking">Needs Block ads and trackers</string>
+    <string name="finder_idle">Starts with routing</string>
+    <plurals name="finder_on">
+        <item quantity="one">%1$d server noted</item>
+        <item quantity="other">%1$d servers noted</item>
+    </plurals>
+    <string name="finder_explainer">Notes servers that routed apps reach but no list knows, and marks those seen only around YouTube ads. It never blocks anything; the list is erased when you turn this off or routing stops. Read it from a computer: %1$s</string>
+    <string name="finder_read_cmd" translatable="false">adb shell content read --uri content://io.github.legogit007.tvrouter.import/candidates</string>
+    <string name="adjump_service_label">TV Router ad jump</string>
+    <string name="adjump_allow">Allow notification access</string>
+    <string name="adjump_allow_steps">Opens Settings › Apps. Then: Special app access › Notification access › TV Router</string>
+    <string name="adjump_allow_info">Can\'t allow it in Settings? Run this once from a computer: %1$s</string>
+    <string name="adjump_access_cmd" translatable="false">adb shell cmd notification allow_listener io.github.legogit007.tvrouter/io.github.legogit007.tvrouter.AdJumpService</string>
+    <!-- Signed list updates over adb (Blocking.installUpdate) -->
+    <string name="notice_lists_updated">Ad and tracker lists updated: %1$s. Blocking uses them now.</string>
+    <string name="notice_lists_downloaded">Ad and tracker lists downloaded: %1$s. Blocking uses them from now on.</string>
+    <string name="auto_lists">Update lists automatically</string>
+    <string name="auto_lists_checked">Last checked %1$s</string>
+    <string name="auto_lists_waiting">Checks once a day while routing is on</string>
+    <string name="auto_lists_info">Downloads HaGeZi\'s ad and tracker lists from jsDelivr (cdn.jsdelivr.net) once a day while routing is on, over your normal connection, and uses them when they\'re newer. jsDelivr sees your TV\'s address. Each list must pass the same checks as an update sent from a computer. TV Router\'s own lists still come only from a computer.</string>
+    <string name="notice_lists_rejected">List update not used: %1$s. The lists in use are unchanged.</string>
+    <string name="blocking_lists">Lists: HaGeZi %1$s (%2$s) · TV Router\'s own %3$s (%4$s)</string>
+    <string name="lists_builtin">built in</string>
+    <string name="lists_updated">updated</string>
+    <string name="notice_direct_failed">Blocking for apps on the normal connection couldn\'t start, so they use it unfiltered. Details are in Diagnostics.</string>
+    <string name="notice_blocking_failed">Ad blocking couldn\'t start, so routed apps aren\'t filtered. Routing works normally. Details are in Diagnostics.</string>
+    <string name="local_devices">Local network access</string>
+    <string name="local_devices_unsupported">Needs Android 13 or later on this TV</string>
+    <string name="local_devices_explainer">Lets routed apps cast and find devices on your home network. Their internet traffic and DNS lookups still go through each app\'s country. A routed app could also reach other devices at home, so leave this off if you don\'t need it.</string>
+    <string name="auto_restart_note">If TV Router stops unexpectedly, routing comes back by itself within seconds; it also comes back after a restart or an update, and is checked every 15 minutes. Until it\'s back, routed apps use your normal connection.</string>
+
+    <!-- App pane -->
+    <string name="connect_through">Connect through</string>
+    <string name="remove_from_list">Remove from list</string>
+    <string name="no_countries_yet">No countries yet. Open Countries to see how to add one.</string>
+    <string name="app_row_description">%1$s, %2$s</string>
+
+    <!-- Add pane -->
+    <string name="add_app_hint">VPN apps can\'t be added. Missing an app? Turn on Show all apps at the end of this list.</string>
+    <string name="show_all_apps">Show all apps</string>
+    <string name="show_all_apps_off">TV apps only</string>
+    <string name="show_all_apps_on">System and phone apps too</string>
+    <string name="add_app_empty">Every TV app that can be routed is already added.</string>
+
+    <!-- Countries pane -->
+    <!-- WireGuard only handshakes when an app sends traffic. -->
+    <string name="country_waiting">Up · waiting for traffic</string>
+    <string name="country_unused">Not in use</string>
+    <string name="country_not_responding">Not responding · its server doesn\'t answer</string>
+    <string name="country_routing_off">Ready</string>
+    <string name="countries_empty">No countries yet.</string>
+    <string name="countries_howto_title">Add a country</string>
+    <string name="countries_howto">Download a WireGuard config, name it with the two-letter country code (for example IN.conf), and run this on your computer:</string>
+    <!-- A shell command: the "-" characters must stay plain hyphens. -->
+    <string name="countries_howto_cmd" tools:ignore="TypographyDashes">adb shell \'content write --uri content://io.github.legogit007.tvrouter.import/IN\' &lt; IN.conf</string>
+    <string name="countries_howto_after">Then delete the .conf file from your computer.</string>
+
+    <!-- Diagnostics pane -->
+    <string name="routing_status">Routing status</string>
+    <string name="routing_status_hint">Handshakes, traffic and drops per country</string>
+    <string name="check_exit_ips">Check exit IPs</string>
+    <string name="check_exit_ips_hint">Routing must be off</string>
+    <string name="clear_log">Clear log</string>
+    <string name="log_empty">Nothing logged yet.</string>
+    <!-- Send from phone (docs/send-from-phone.md) -->
+    <string name="phone_send">Send from phone</string>
+    <string name="phone_send_hint">Over your home Wi-Fi</string>
+    <string name="phone_qr_description">QR code with the address to open on your phone</string>
+    <string name="phone_waiting">Waiting for your phone…</string>
+    <string name="phone_connected">✓ Phone %1$s has the page open</string>
+    <string name="phone_step1_title">1. Scan the code with your phone\'s camera</string>
+    <string name="phone_step1">The phone must be on the same Wi-Fi as the TV. Or type this address in its browser:</string>
+    <string name="phone_step2_title">2. Choose the file and the country</string>
+    <string name="phone_step2">Pick the WireGuard .conf file, check the country and tap Send to TV. Then choose Import here; nothing is saved before that.</string>
+    <string name="phone_encrypted">The page is a plain web page on your home network, so there\'s no certificate warning; the file is encrypted on the phone before it is sent.</string>
+    <string name="phone_trouble">Page won\'t open? Turn off any VPN on the phone (or allow local network connections in it) and check the phone isn\'t on a guest Wi-Fi.</string>
+    <string name="phone_time_left">Closes in %1$d:%2$02d, or when you press Back</string>
+    <string name="phone_stop">Stop</string>
+    <string name="phone_confirm_title">Import %1$s (%2$s)?</string>
+    <string name="phone_confirm_from">Sent from %1$s on your network</string>
+    <string name="phone_confirm_server">Server: %1$s</string>
+    <string name="phone_confirm_address">Tunnel address: %1$s</string>
+    <string name="phone_confirm_replaces">You already have a %1$s config. Replace it, or add this one as a spare: TV Router moves to a spare when that server stops answering.</string>
+    <plurals name="phone_confirm_spares_full">
+        <item quantity="one">This replaces the %1$s config you already have. It has %2$d spare, the most it can hold.</item>
+        <item quantity="other">This replaces the %1$s config you already have. It has %2$d spares, the most it can hold.</item>
+    </plurals>
+    <string name="phone_replace">Replace it</string>
+    <string name="phone_add_spare">Add as a spare</string>
+    <plurals name="phone_spare_count">
+        <item quantity="one">%1$d spare so far</item>
+        <item quantity="other">%1$d spares so far</item>
+    </plurals>
+    <string name="phone_spare_added">Added a spare %1$s config. Send another from the phone, or press Back.</string>
+    <string name="phone_confirm_check">Only import a file you just sent yourself.</string>
+    <string name="phone_reject">Don\'t import</string>
+    <string name="phone_accept">Import</string>
+    <string name="phone_no_lan">Connect the TV to Wi-Fi or Ethernet first. Sending from a phone only works on your home network.</string>
+    <string name="phone_no_permission">TV Router needs the local network permission to receive from your phone.</string>
+    <string name="phone_not_imported">Not imported. You can send another file.</string>
+    <string name="phone_imported">Imported %1$s. Send another from the phone, or press Back.</string>
+    <string name="phone_import_failed">Import failed: %1$s</string>
+    <!-- Per-app blocking levels and "Something broke" -->
+    <string name="app_blocking_header">Blocking</string>
+    <string name="app_level_off">Off</string>
+    <string name="app_level_off_hint">Nothing is blocked for this app.</string>
+    <string name="app_level_off_home_hint">Nothing is blocked, and the app doesn\'t go through TV Router.</string>
+    <string name="app_blocking_home_note">It works while routing is on, and the app stays on your normal connection. Casting from it needs Local network access.</string>
+    <string name="app_level_trackers">Trackers (recommended)</string>
+    <string name="app_level_trackers_hint">Blocks ad, tracking and analytics servers.</string>
+    <string name="app_level_ads">Trackers and ads</string>
+    <string name="app_level_ads_hint">Also blocks the servers that choose which ads to show. Some apps then won\'t play; if one doesn\'t, pause blocking for it.</string>
+    <string name="app_pause">Pause blocking</string>
+    <string name="app_pause_hint">For 15 minutes</string>
+    <string name="app_paused">Blocking paused</string>
+    <string name="app_paused_hint">Until %1$s · select to resume</string>
+    <!-- Privacy check additions -->
+    <string name="privacy_no_ipv6">%1$s has no IPv6 · apps use IPv4</string>
+    <string name="privacy_exit">Services see your VPN server\'s address. Public IP databases list most VPN servers as VPN or data-centre addresses, and some streaming services refuse those.</string>
+    <string name="privacy_escapes">Anything a routed app asks Android or another app to do uses your normal connection. For example Google Play services location (it uses nearby Wi-Fi networks), the download manager, and the Google TV home screen loading the app\'s pictures. Keep Location off.</string>
+    <!-- Panes: explanations live in Diagnostics › How it works,
+         stats on one line (Layouts: "present only essential information"). -->
+    <string name="routing_summary">Apps with a country connect through it. If it can\'t connect, they get no network, never your real location.</string>
+    <string name="how_it_works">How it works</string>
+    <string name="log_header">Log</string>
+    <string name="app_stats">↓ %1$s ↑ %2$s now · %3$s used</string>
+    <string name="app_stats_none">No traffic yet</string>
+    <string name="app_stats_blocked">Blocked: %1$d</string>
+    <string name="app_stats_jumped">Ads jumped: %1$d</string>
+    <string name="country_live">Connected · ↓ %1$s</string>
+    <string name="country_connected_short">Connected</string>
+
+    <!-- Permissions pane: what TV Router itself may do, read from Android at
+         run time (Permissions.kt). Each reason names the feature that uses it;
+         sources are in the manifest comments and Permissions.kt. -->
+    <string name="permissions">Permissions</string>
+    <string name="permissions_intro">What TV Router may do on this TV, as Android reports it now.</string>
+    <string name="perm_allowed">Allowed</string>
+    <string name="perm_not_allowed">Not allowed</string>
+    <string name="perm_not_on_android">Not on this Android version</string>
+    <string name="perm_vpn">VPN connection</string>
+    <string name="perm_vpn_why">Runs one VPN that carries only the apps you give a country</string>
+    <string name="perm_vpn_not_yet">Android asks when you turn on routing</string>
+    <string name="perm_notification_access">Notification access</string>
+    <string name="perm_notification_access_why">Only to see YouTube\'s player for Jump past YouTube ads. No notification is read.</string>
+    <string name="perm_internet">Internet</string>
+    <string name="perm_internet_why">VPN connections to your countries, Send from phone, Test speed and Check exit IPs</string>
+    <string name="perm_network_state">Network status</string>
+    <string name="perm_network_state_why">Reconnects when the TV\'s network changes; reads the home network\'s addresses for Send from phone and Local network access</string>
+    <string name="perm_fgs">Run in the background</string>
+    <string name="perm_fgs_why">Keeps routing on while you watch other apps, with the Routing notification</string>
+    <string name="perm_fgs_exempt">Background type for VPN apps</string>
+    <string name="perm_fgs_exempt_why">Android 14 and later need a type for background work; Android lists this one for VPN apps</string>
+    <string name="perm_boot">Start after a restart</string>
+    <string name="perm_boot_why">Turns routing back on after the TV restarts, if you left it on, and keeps the 15-minute check</string>
+    <string name="perm_local_network">Local network</string>
+    <string name="perm_local_network_why">Receives a config from your phone over home Wi-Fi (Send from phone)</string>
+    <string name="perm_notifications">Notifications</string>
+    <string name="perm_notifications_why">Shows the Routing notification while routing is on. Routing works the same without it.</string>
+    <string name="perm_notifications_off">Turn on in Settings › Apps › TV Router › Notifications</string>
+    <string name="perm_local_network_ask">Android asks when you open Send from phone</string>
+    <string name="perm_androidx">Library permission (AndroidX)</string>
+    <string name="perm_androidx_why">Added by Google\'s AndroidX Core library. Only apps signed with TV Router\'s own key can hold it.</string>
+    <string name="perm_unknown_why">No description in TV Router yet</string>
+    <!-- Foreground-service notification while routing runs (VPN guide). -->
+    <string name="notification_channel">Routing</string>
+    <string name="notification_title">Per-app country routing is on</string>
+    <!-- The focused row's explanation, shown in the pane's info strip
+         (Google TV Settings' info panel; Android Settings guidelines: longer
+         explanations off the row). Each fits the strip's four lines. -->
+    <string name="routing_group_ads">Ads and trackers</string>
+    <string name="routing_group_home">Home network</string>
+    <string name="normal_connection_info">The app uses your own internet connection, not one of your countries.</string>
+    <string name="app_pause_info">If this app won\'t play or sign in, pause blocking for it. Blocking comes back on by itself after 15 minutes.</string>
+    <string name="blocked_recently_header">Blocked recently</string>
+    <plurals name="blocked_site_count">
+        <item quantity="one">Blocked %1$d time</item>
+        <item quantity="other">Blocked %1$d times</item>
+    </plurals>
+    <string name="blocked_site_allowed">Allowed for every app</string>
+    <string name="blocked_site_allowed_with">Allowed with %1$s</string>
+    <string name="blocked_site_info">Turn on to stop blocking this site, and the sites under it, for every app. If an app won\'t play or sign in, allowing what was blocked just before can fix it. Turn it off again here or on the Routing pane.</string>
+    <string name="allowed_sites_header">Allowed sites</string>
+    <string name="allowed_site_off">Blocked again</string>
+    <string name="allowed_site_info">Never blocked, for any app, with the sites under it. Turn off to block it again. Servers that apps use to get around the filter stay blocked.</string>
+    <string name="allow_failed">Couldn\'t change the allowed sites: %1$s</string>
+    <string name="remove_info">Takes the app off TV Router\'s list. The app itself stays installed.</string>
+    <string name="show_all_apps_info">Also lists system apps and apps made for phones. VPN apps and TV Router itself are never listed.</string>
+    <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard config. Nothing is saved until you choose Import on the TV.</string>
+    <string name="speed_test_info">Downloads 10 MB through each country, one at a time. The result shows under the country.</string>
+    <string name="routing_status_info">Writes each country\'s handshake, traffic and dropped packets to the log below.</string>
+    <string name="check_exit_ips_info">Connects to each country on its own and writes the address websites see, and how long it took, to the log below.</string>
+    <string name="privacy_location_info">With Location on, apps can find where the TV really is, whatever country they connect through. Select to change it.</string>
+    <string name="privacy_tz_info">Apps can read the TV\'s time zone. If it isn\'t in one of your routed countries, it gives away where you are. Select to change it.</string>
+    <string name="privacy_app_access_info">An app that may use location or nearby Wi-Fi and Bluetooth devices can find where the TV is. Select to open its permissions.</string>
+    <string name="privacy_app_language_info">TV Router can\'t see which language the app uses. A language from the app\'s country looks less out of place. Select to change it, if your TV allows that.</string>
+    <string name="privacy_strict_info">Routed apps that may use location get no network, so they can\'t reveal where you are. Remove their location access to let them connect again.</string>
+    <string name="perm_notification_access_ask">Needed only for Jump past YouTube ads</string>
+    <!-- Diagnostics › How it works: each topic has a title. -->
+    <string name="topic_restart">If TV Router stops</string>
+    <string name="topic_lists">Ad and tracker lists</string>
+    <string name="topic_vpn_address">What services see</string>
+    <string name="topic_not_covered">What routing doesn\'t cover</string>
+    <string name="topic_accounts">Your accounts</string>
+</resources>

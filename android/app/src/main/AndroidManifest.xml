@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- registerDefaultNetworkCallback (reconnect on network change). Normal permission. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The VPN runs as a foreground service. Android 14+ requires a type;
+         systemExempted is allowed for VPN apps
+         (developer.android.com/develop/background-work/services/fgs/service-types). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Restart routing after reboot/update; also required by JobInfo.setPersisted. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <!-- "Send from phone" accepts one incoming TCP connection on the LAN.
+         Android 17 local network protection: apps targeting API 37 need this
+         runtime permission for "Accepting an incoming TCP connection"
+         (developer.android.com/privacy-and-security/local-network-permission).
+         Requested at runtime only on API 37+, as that page requires. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Shows the Routing notification (VPN guide: a non-dismissible notification
+         while active). Runtime permission on API 33+, not needed to run the
+         foreground service (developer.android.com/develop/ui/views/notifications/
+         notification-permission); asked once, see MainActivity.askNotificationsOnce. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Android 11+ package visibility: see only apps that appear on the TV
+         launcher, which is all the app picker needs, instead of
+         QUERY_ALL_PACKAGES (developer.android.com/training/package-visibility/declaring). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <!-- Apps with only a phone launcher entry: offered under "Show all
+             apps", and known streaming apps that lack a TV entry on some
+             TVs (Fire OS 8 filters packages the same way, per Amazon's
+             Fire OS 8 guide). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Recognise other VPN apps so they can't be added. -->
+        <intent>
+            <action android:name="android.net.VpnService" />
+        </intent>
+    </queries>
+
+    <!-- Android TV requirements (developer.android.com/training/tv/get-started/create) -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- Keys must never be copied off the device. allowBackup=false alone does
+         not stop device-to-device transfer on some Android 12+ devices
+         (developer.android.com/about/versions/12/backup-restore), so explicit
+         exclusion rules are added for both backup formats. -->
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
+        android:banner="@mipmap/banner"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.TvRouter">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- VpnService reference: access secured by BIND_VPN_SERVICE (held only
+             by the system) and the android.net.VpnService intent filter.
+             Lint's ForegroundServicePermission check assumes systemExempted
+             also needs an exact-alarm permission, but the fgs/service-types
+             page lists "VPN apps" as a separate qualifying criterion, so that
+             permission is deliberately not requested. Verified on a Google TV
+             Streamer (Android 14): the service runs with type systemExempted. -->
+        <service
+            android:name=".RouterVpnService"
+            android:exported="true"
+            android:foregroundServiceType="systemExempted"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="ForegroundServicePermission">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <!-- adb-only config import (content write). Exported so the shell can
+             reach it. Two gates: Android itself only lets callers holding
+             DUMP in (signature|privileged|development: the adb shell has it,
+             other apps can't get it; root passes), and ImportProvider then
+             rejects every caller except the shell or root UID. -->
+        <provider
+            android:name=".ImportProvider"
+            android:authorities="${applicationId}.import"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Only protected system broadcasts are acted on (actions checked in code). -->
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Ad jump (AdJump.kt). Notification access is the only way for an
+             app to see another app's media session
+             (MediaSessionManager.getActiveSessions). No notification is read:
+             disabled_filter_types (API 31, NotificationListenerService
+             META_DATA_DISABLED_FILTER_TYPES) turns every notification type
+             off by default, and no notification callback is implemented.
+             Bound only by the system (BIND_NOTIFICATION_LISTENER_SERVICE). -->
+        <service
+            android:name=".AdJumpService"
+            android:exported="true"
+            android:label="@string/adjump_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|silent|ongoing" />
+        </service>
+
+        <!-- Crash guard (GuardService.kt): its own process, so it outlives a
+             crash of the main process and restarts routing. Not exported:
+             only RouterVpnService binds it. -->
+        <service
+            android:name=".GuardService"
+            android:exported="false"
+            android:process=":guard" />
+
+        <service
+            android:name=".WatchdogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

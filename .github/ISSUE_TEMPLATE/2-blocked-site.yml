@@ -1,0 +1,49 @@
+name: Site or app broken by blocking
+description: An app stops working, or a site is blocked that shouldn't be.
+labels: ["blocklist"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First, set the app's blocking to **Off** on its pane. If the problem goes away,
+        blocking caused it. The app's pane lists what was blocked for it recently.
+  - type: input
+    id: app
+    attributes:
+      label: App
+      placeholder: "App name and package, e.g. com.example.tv"
+    validations:
+      required: true
+  - type: dropdown
+    id: level
+    attributes:
+      label: Blocking level for that app
+      options:
+        - Trackers
+        - Trackers and ads
+    validations:
+      required: true
+  - type: textarea
+    id: hosts
+    attributes:
+      label: Blocked host names
+      description: From the app's pane (Recently blocked), one per line.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: broken
+    attributes:
+      label: What breaks
+      description: For example "playback never starts" or "sign-in fails".
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: Setting the app's blocking to Off fixes it.
+          required: true
+        - label: I'm on the latest release, or a build of the current main branch.
+          required: true
