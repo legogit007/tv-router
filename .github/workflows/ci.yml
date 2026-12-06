@@ -85,11 +85,11 @@ jobs:
             "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
       - name: Build golib.aar (gomobile)
         working-directory: golib
-        # Same flags as docs/building.md. gomobile and gobind come from the
-        # golang.org/x/mobile version pinned in go.mod (see tools.go).
+        # Same flags as docs/building.md. `go install tool` installs gomobile
+        # and gobind at the golang.org/x/mobile version pinned in go.mod.
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          go install tool
           gomobile init
           mkdir -p ../android/app/libs
           gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \

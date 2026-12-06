@@ -11,7 +11,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 | Go | the `toolchain` in `golib/go.mod` (newer Go downloads it itself) |
 | JDK | 21; Android Studio's bundled JDK works |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
-| gomobile and gobind | `go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind` from `golib/` (the version pinned in `go.mod`), then `gomobile init` |
+| gomobile and gobind | `go install tool` from `golib/` (the `tool` entries in `go.mod`, at the version pinned there), then `gomobile init` |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
 
 The environment, with Android Studio's default paths on macOS (adjust for your
@@ -71,6 +71,13 @@ review the diff:
 ```bash
 cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest
 ```
+
+Gradle records only what it reads on your machine. To start the file over
+(Gradle's "Cleaning up the verification file"), regenerate with an empty
+`GRADLE_USER_HOME`, as CI starts, or BOM and parent POM files are left out.
+`aapt2` is downloaded per operating system, so a fresh file has only your
+system's jar: add the `-linux.jar` (CI) and `-windows.jar` checksums from
+Google Maven by hand.
 
 `./gradlew assembleDebug -Pe2e` builds a debug copy with its own application
 id (`….e2e`), so it installs next to a release build for testing.
