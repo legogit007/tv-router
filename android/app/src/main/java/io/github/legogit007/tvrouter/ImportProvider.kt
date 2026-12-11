@@ -77,7 +77,7 @@ class ImportProvider : ContentProvider() {
         if (uri.lastPathSegment == CANDIDATES && mode == "r") return sendCandidates(checkNotNull(context) { "no context" })
         if (uri.lastPathSegment == STATUS && mode == "r") return sendText(statusJSON(checkNotNull(context) { "no context" }))
         if (uri.lastPathSegment == SPLIT && mode == "r") {
-            return sendText(RouterVpnService.router?.splitJSON() ?: SPLIT_NO_ROUTING)
+            return sendText(RoutingState.router?.splitJSON() ?: SPLIT_NO_ROUTING)
         }
         require(mode.contains('w') && !mode.contains('r')) { "write-only" }
         if (uri.lastPathSegment == LISTS) return receiveLists(checkNotNull(context) { "no context" })
@@ -106,16 +106,16 @@ class ImportProvider : ContentProvider() {
                 if (spare) {
                     val store = ConfigStore(ctx)
                     store.addSpare(country, text)
-                    RouterVpnService.log("Added a spare $country config over adb and encrypted it (${store.spareCount(country)} spare(s)).")
+                    RoutingState.log("Added a spare $country config over adb and encrypted it (${store.spareCount(country)} spare(s)).")
                 } else {
                     ConfigStore(ctx).put(country, text)
-                    RouterVpnService.log("Imported $country over adb and encrypted it.")
+                    RoutingState.log("Imported $country over adb and encrypted it.")
                 }
-                RouterVpnService.stateChanged() // an open screen shows the new country now
+                RoutingState.stateChanged() // an open screen shows the new country now
                 // A replaced key takes effect now if routing uses it.
                 RouterVpnService.applyReimport(ctx, country)
             } catch (e: Exception) {
-                RouterVpnService.log("Import of ${if (spare) "a spare " else ""}$country failed: ${e.message}")
+                RoutingState.log("Import of ${if (spare) "a spare " else ""}$country failed: ${e.message}")
             }
         }.start()
         return writeEnd
@@ -145,15 +145,15 @@ class ImportProvider : ContentProvider() {
                     }
                 }
                 val newer = Blocking.installUpdate(ctx, tmp)
-                RouterVpnService.router?.let { r ->
+                RoutingState.router?.let { r ->
                     if (!Blocking.apply(ctx, r)) {
-                        RouterVpnService.notice(ctx.getString(R.string.notice_blocking_failed))
+                        RoutingState.notice(ctx.getString(R.string.notice_blocking_failed))
                     }
                 }
-                RouterVpnService.notice(ctx.getString(R.string.notice_lists_updated, newer.lines().joinToString(", ")))
-                RouterVpnService.stateChanged()
+                RoutingState.notice(ctx.getString(R.string.notice_lists_updated, newer.lines().joinToString(", ")))
+                RoutingState.stateChanged()
             } catch (e: Exception) {
-                RouterVpnService.notice(ctx.getString(R.string.notice_lists_rejected, e.message ?: e.javaClass.simpleName))
+                RoutingState.notice(ctx.getString(R.string.notice_lists_rejected, e.message ?: e.javaClass.simpleName))
             } finally {
                 tmp.delete()
             }
@@ -170,7 +170,7 @@ class ImportProvider : ContentProvider() {
         val (readEnd, writeEnd) = ParcelFileDescriptor.createReliablePipe()
         Thread {
             try {
-                val json = org.json.JSONObject(RouterVpnService.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[]}""")
+                val json = org.json.JSONObject(RoutingState.router?.candidatesJSON() ?: """{"on":false,"dropped":0,"hosts":[]}""")
                 val pm = ctx.packageManager
                 val pkgByUid = RouteStore(ctx).read().keys.mapNotNull { pkg ->
                     try {
@@ -220,10 +220,10 @@ class ImportProvider : ContentProvider() {
                         kv.trim()
                     }
                 }
-                val r = checkNotNull(RouterVpnService.router) { "routing is off" }
+                val r = checkNotNull(RoutingState.router) { "routing is off" }
                 r.setSplit(spec)
             } catch (e: Exception) {
-                RouterVpnService.log("Session split not set: ${e.message}")
+                RoutingState.log("Session split not set: ${e.message}")
             }
         }.start()
         return writeEnd
@@ -231,7 +231,7 @@ class ImportProvider : ContentProvider() {
 
     private fun statusJSON(ctx: android.content.Context): String {
         val out = org.json.JSONObject()
-        val r = RouterVpnService.router
+        val r = RoutingState.router
         out.put("routing", r != null)
         if (r != null) {
             out.put("router", org.json.JSONObject(r.statusJSON()))
@@ -246,8 +246,8 @@ class ImportProvider : ContentProvider() {
             -1
         }
         out.put("routes", org.json.JSONObject().apply { RouteStore(ctx).read().forEach { (pkg, cc) -> put(pkg, "$cc uid ${uidOf(pkg)}") } })
-        out.put("filteredHome", org.json.JSONObject().apply { RouterVpnService.filteredHome.forEach { put(it, uidOf(it)) } })
-        out.put("log", org.json.JSONArray(RouterVpnService.recentLog()))
+        out.put("filteredHome", org.json.JSONObject().apply { RoutingState.filteredHome.forEach { put(it, uidOf(it)) } })
+        out.put("log", org.json.JSONArray(RoutingState.recentLog()))
         return out.toString(1)
     }
 
@@ -291,12 +291,12 @@ class ImportProvider : ContentProvider() {
         requireAdb()
         val ctx = checkNotNull(context) { "no context" }
         if (uri.lastPathSegment == SPLIT) {
-            RouterVpnService.router?.setSplit("off")
+            RoutingState.router?.setSplit("off")
             return 1
         }
         if (uri.lastPathSegment == CANDIDATES) {
-            RouterVpnService.router?.clearCandidates()
-            RouterVpnService.log("Tracker candidates cleared over adb.")
+            RoutingState.router?.clearCandidates()
+            RoutingState.log("Tracker candidates cleared over adb.")
             return 1
         }
         val country = ConfigStore.checkCountry(uri.lastPathSegment ?: "")
@@ -304,21 +304,21 @@ class ImportProvider : ContentProvider() {
             // Spares only stand in for the main config, so removing them
             // never takes a country away from an app.
             val n = ConfigStore(ctx).deleteSpares(country)
-            RouterVpnService.log(if (n > 0) "Removed $n spare $country config(s) over adb." else "No spare $country configs to remove.")
+            RoutingState.log(if (n > 0) "Removed $n spare $country config(s) over adb." else "No spare $country configs to remove.")
             if (n > 0) {
-                RouterVpnService.stateChanged()
+                RoutingState.stateChanged()
                 RouterVpnService.applyReimport(ctx, country)
             }
             return n
         }
         val users = RouteStore(ctx).read().filterValues { it == country }.keys
         if (users.isNotEmpty()) {
-            RouterVpnService.log("Not removing $country: ${users.size} routed app(s) use it.")
+            RoutingState.log("Not removing $country: ${users.size} routed app(s) use it.")
             error("$country is used by ${users.size} routed app(s); give them another country first")
         }
         val removed = ConfigStore(ctx).delete(country)
-        RouterVpnService.log(if (removed) "Removed the $country config over adb." else "No $country config to remove.")
-        if (removed) RouterVpnService.stateChanged()
+        RoutingState.log(if (removed) "Removed the $country config over adb." else "No $country config to remove.")
+        if (removed) RoutingState.stateChanged()
         return if (removed) 1 else 0
     }
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int {
