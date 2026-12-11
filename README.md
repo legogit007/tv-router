@@ -72,9 +72,35 @@ the D-pad. Designed around Google's TV design guidelines.
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/legogit007/tv-router/releases/latest)
-and sideload it with `adb install` or a file manager on the TV. Or
+Download the APK from the [latest release](https://github.com/legogit007/tv-router/releases/latest),
+then put it on the TV in whichever way suits you. Or
 [build it from source](docs/building.md).
+
+- **With a USB stick.** Copy the APK to a USB stick, plug it into the TV and
+  open the APK with a file manager app from the TV's Play Store.
+- **On the TV itself.** Open the latest release page in an app on the TV that
+  can download files, and download the APK straight to the TV.
+- **From a computer.** Turn on USB or wireless debugging on the TV and run
+  `adb install tv-router-X.Y.Z.apk`.
+
+The first time you install an APK from a file manager or downloader app,
+Android asks you to allow that app to install unknown apps. Allow it for that
+app only. Google Play Protect may also offer to
+[scan the app](https://support.google.com/androidtv/answer/12188351).
+
+### Get updates
+
+TV Router doesn't update itself. To be told when a new release is out, track
+this repository with [Obtainium](https://github.com/ImranR98/Obtainium), a
+free app that checks GitHub releases and installs updates. Install Obtainium
+on the TV, choose *Add app* and enter `https://github.com/legogit007/tv-router`.
+Obtainium is made for touch screens, so a few of its screens can be awkward
+with a remote.
+
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
+
+You can also watch this repository on GitHub (*Watch*, then *Custom*, then
+*Releases*) to get an email for each release.
 
 > [!IMPORTANT]
 > Only install TV Router from this repository's Releases. Builds from APK mirror
@@ -205,7 +231,9 @@ TV Router builds on [wireguard-go](https://git.zx2c4.com/wireguard-go/),
 [TweetNaCl-js](https://github.com/dchest/tweetnacl-js) and Google's Material icons.
 Every third-party licence is in
 [THIRD-PARTY-NOTICES.txt](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)
-and can be read in the app.
+and can be read in the app. The Obtainium badge
+(`branding/badge-obtainium.png`) is from the
+[Obtainium project](https://github.com/ImranR98/Obtainium) under GPL-3.0.
 
 "WireGuard" is a registered trademark of Jason A. Donenfeld. TV Router isn't
 affiliated with or endorsed by the WireGuard project.
