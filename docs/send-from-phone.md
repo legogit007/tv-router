@@ -62,16 +62,16 @@ as published on npm and allowed by a CSP hash.
 Assets: the WireGuard **private key** in the config, and the **integrity of
 routing** (a planted config would send apps through someone else's server).
 
-| Attacker                                                                                       | Outcome                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone outside the home network                                                                | Can't reach the server: it binds only to the TV's private (RFC 1918) LAN address and refuses to start on a public one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Another device on the network, listening                                                       | Sees the page and the code in the address, but the config travels only sealed to the TV's session key. The key in `#k=` never travels in a request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Another device on the network, guessing                                                        | Needs the 128-bit code. Ten bad requests end the session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| A listener who copies the code and sends its own config                                        | Possible, because the code and the page's public key cross the network. The TV shows the sender's address, the country, the server and the tunnel address, and stores nothing without **Import**. Only import a file you just sent.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| A website open on the phone (CSRF, DNS rebinding)                                              | Needs the code. `Host` must equal the TV's `ip:port`, and a foreign `Origin` or `Sec-Fetch-Site` is refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Attacker | Outcome |
+|---|---|
+| Anyone outside the home network | Can't reach the server: it binds only to the TV's private (RFC 1918) LAN address and refuses to start on a public one. |
+| Another device on the network, listening | Sees the page and the code in the address, but the config travels only sealed to the TV's session key. The key in `#k=` never travels in a request. |
+| Another device on the network, guessing | Needs the 128-bit code. Ten bad requests end the session. |
+| A listener who copies the code and sends its own config | Possible, because the code and the page's public key cross the network. The TV shows the sender's address, the country, the server and the tunnel address, and stores nothing without **Import**. Only import a file you just sent. |
+| A website open on the phone (CSRF, DNS rebinding) | Needs the code. `Host` must equal the TV's `ip:port`, and a foreign `Origin` or `Sec-Fetch-Site` is refused. |
 | An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere, and a changed page can also leave out the check that compares its key with the `#k=` key, because that check is part of the page it serves over plain HTTP. So the key check only catches an attacker that swaps the key and leaves the script alone. What limits this attack: the window is 10 minutes while you watch, and the TV's confirmation shows the endpoint, address and sender, so a config swapped for another can be spotted before **Import**. Nothing on the TV can tell if the file was also copied. If you suspect this, revoke the WireGuard key where it was created. |
-| Someone who can see the TV screen                                                              | Gets the code and the key, but still needs **Import** on the TV.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Another app on the TV                                                                          | Can connect like a LAN device, with the same code requirement. Can't read the config store, which is app-private and encrypted with a Keystore key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Someone who can see the TV screen | Gets the code and the key, but still needs **Import** on the TV. |
+| Another app on the TV | Can connect like a LAN device, with the same code requirement. Can't read the config store, which is app-private and encrypted with a Keystore key. |
 
 Residual risks:
 
@@ -86,21 +86,21 @@ The receiver is the Go package `golib/phonesend`, built into `golib.aar`. Go's
 `net/http` is mature and fuzzed, where a hand-written HTTP parser in the app
 would be new attack surface.
 
-| Control           | Value                                                                                                                                                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Transport         | http only; a TLS attempt fails at once                                                                                                                                                                                                                                                                        |
-| Code              | 16 random bytes (`crypto/rand`), base64url, in the URL path; compared in constant time                                                                                                                                                                                                                        |
-| Bind              | One private IPv4 LAN address and a random port, taken from the active non-VPN Wi-Fi or Ethernet network                                                                                                                                                                                                       |
-| Lifetime          | 10 minutes, or until the screen or app is left, 10 bad requests, or 2 minutes after the 10th config                                                                                                                                                                                                           |
-| Limits            | Body 64 KiB, headers 8 KiB, 4 concurrent connections, header timeout 10 s, read and write 30 s, idle 30 s                                                                                                                                                                                                     |
-| Parsing           | Multipart read in memory, never to temporary files; country `^[A-Z]{2}$`; config checked by the same parser as the adb import; errors never contain key text                                                                                                                                                  |
-| Headers           | `Content-Security-Policy: default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…' 'sha256-…'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
-| Same-origin check | `Origin` must be absent, `http://<ip:port>`, or `null` together with `Sec-Fetch-Site: same-origin`. `Sec-Fetch-Site`, when present, must be `same-origin` (`none` only for opening the page). `Referrer-Policy: same-origin` keeps browsers from sending `Origin: null` on uploads                            |
-| Endpoints         | `/<code>`: the page (GET) and upload (POST). `/<code>/status?id=N`: GET, JSON `waiting`, `imported`, `declined` or `failed`                                                                                                                                                                                   |
-| One at a time     | While a confirmation is open on the TV, further uploads get HTTP 409                                                                                                                                                                                                                                          |
-| Storage           | Only after **Import**, in the same encrypted store as the adb import (AES-256-GCM, Android Keystore)                                                                                                                                                                                                          |
-| Logs              | Country and phone IP only, never config text                                                                                                                                                                                                                                                                  |
-| Page              | `page.css`, `page.js` and `tweetnacl-1.0.3.min.js`, embedded with `go:embed`. The script never uses `innerHTML`                                                                                                                                                                                               |
+| Control | Value |
+|---|---|
+| Transport | http only; a TLS attempt fails at once |
+| Code | 16 random bytes (`crypto/rand`), base64url, in the URL path; compared in constant time |
+| Bind | One private IPv4 LAN address and a random port, taken from the active non-VPN Wi-Fi or Ethernet network |
+| Lifetime | 10 minutes, or until the screen or app is left, 10 bad requests, or 2 minutes after the 10th config |
+| Limits | Body 64 KiB, headers 8 KiB, 4 concurrent connections, header timeout 10 s, read and write 30 s, idle 30 s |
+| Parsing | Multipart read in memory, never to temporary files; country `^[A-Z]{2}$`; config checked by the same parser as the adb import; errors never contain key text |
+| Headers | `Content-Security-Policy: default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…' 'sha256-…'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
+| Same-origin check | `Origin` must be absent, `http://<ip:port>`, or `null` together with `Sec-Fetch-Site: same-origin`. `Sec-Fetch-Site`, when present, must be `same-origin` (`none` only for opening the page). `Referrer-Policy: same-origin` keeps browsers from sending `Origin: null` on uploads |
+| Endpoints | `/<code>`: the page (GET) and upload (POST). `/<code>/status?id=N`: GET, JSON `waiting`, `imported`, `declined` or `failed` |
+| One at a time | While a confirmation is open on the TV, further uploads get HTTP 409 |
+| Storage | Only after **Import**, in the same encrypted store as the adb import (AES-256-GCM, Android Keystore) |
+| Logs | Country and phone IP only, never config text |
+| Page | `page.css`, `page.js` and `tweetnacl-1.0.3.min.js`, embedded with `go:embed`. The script never uses `innerHTML` |
 
 On Android 17 and later, apps targeting API 37 need the runtime permission
 `ACCESS_LOCAL_NETWORK` to accept incoming connections. TV Router asks for it
@@ -110,7 +110,7 @@ The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
 
 ## Backup and restore
 
-_Countries › Back up with phone_ opens the same kind of session in backup
+*Countries › Back up with phone* opens the same kind of session in backup
 mode: the same server, code, session key, limits and checks, with a page that
 makes a backup or restores one. The backup holds every country's configs (the
 WireGuard private keys), the apps and their countries, the per-app blocking
@@ -131,7 +131,7 @@ which caps the memory a file can make the TV use at 256 MiB.
 **Passphrase.** Typed on the phone, never with the remote. At least 15
 characters, counted as Unicode code points, at most 1024, no composition rules
 (NIST SP 800-63B-4). It isn't normalised, so the same bytes open it in any age
-tool. _Suggest one_ makes 20 characters from 32 (100 random bits) with
+tool. *Suggest one* makes 20 characters from 32 (100 random bits) with
 `crypto.getRandomValues`. Nobody can recover a lost passphrase.
 
 **Making a backup.**
@@ -162,12 +162,12 @@ Five wrong passphrases end the session.
 
 Threat model, beyond the table above:
 
-| Attacker                                             | Outcome                                                                                                                                                                                                                                   |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Someone who gets the backup file                     | Needs the passphrase; each guess costs a scrypt run (256 MiB, seconds). Use a long or suggested passphrase.                                                                                                                               |
-| A listener who copies the code and asks for a backup | The TV shows a code its phone page doesn't show, and the backup is made only after **Allow**. The download needs that request's id and the session code.                                                                                  |
-| A listener who sends a backup to restore             | Gets the restore summary in front of you, and nothing changes without **Restore**.                                                                                                                                                        |
-| An active man-in-the-middle while you back up        | **Not prevented**, as for a config: a changed page can send your passphrase elsewhere and download the file too. Same limits: 10 minutes while you watch. If you suspect it, make a new backup with a new passphrase and revoke the keys. |
+| Attacker | Outcome |
+|---|---|
+| Someone who gets the backup file | Needs the passphrase; each guess costs a scrypt run (256 MiB, seconds). Use a long or suggested passphrase. |
+| A listener who copies the code and asks for a backup | The TV shows a code its phone page doesn't show, and the backup is made only after **Allow**. The download needs that request's id and the session code. |
+| A listener who sends a backup to restore | Gets the restore summary in front of you, and nothing changes without **Restore**. |
+| An active man-in-the-middle while you back up | **Not prevented**, as for a config: a changed page can send your passphrase elsewhere and download the file too. Same limits: 10 minutes while you watch. If you suspect it, make a new backup with a new passphrase and revoke the keys. |
 
 The decrypted backup is in the app's memory only between the check and your
 answer.
