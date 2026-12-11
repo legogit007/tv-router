@@ -114,7 +114,8 @@ The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
 mode: the same server, code, session key, limits and checks, with a page that
 makes a backup or restores one. The backup holds every country's configs (the
 WireGuard private keys), the apps and their countries, the per-app blocking
-levels, the allowed sites and the settings. It's JSON with a format name and
+levels, the allowed sites and the settings (your proxycheck.io key for the
+location check is left out). It's JSON with a format name and
 version; the TV encrypts it, so the plain backup never leaves the TV.
 
 **Encryption.** The file is an [age](https://age-encryption.org/v1) file

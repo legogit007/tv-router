@@ -233,7 +233,14 @@ data class UiState(
     val allowed: List<String> = emptyList(),
     /** Country → spare configs it has (ConfigStore.spareCount); countries with none are left out. */
     val spares: Map<String, Int> = emptyMap(),
-    val update: UpdateUi = UpdateUi()
+    val update: UpdateUi = UpdateUi(),
+    /** Location check (LocationCheck.kt): wanted, running, last results by country. */
+    val locationOn: Boolean = false,
+    val locationChecking: Boolean = false,
+    val locations: Map<String, io.github.legogit007.tvrouter.LocationCheck.Row> = emptyMap(),
+    val proxycheckKeySet: Boolean = false,
+    /** The proxycheck.io key screen is open. */
+    val editingKey: Boolean = false
 )
 
 /**
@@ -340,6 +347,18 @@ interface UiActions {
     fun toggleLocalDevices()
     fun routingStatus()
     fun checkExitIps()
+
+    /** Location check: turn it on or off (off by default). */
+    fun toggleLocationCheck()
+
+    /** Ask the location services about every country's exit IP, through its tunnel. */
+    fun checkLocations()
+
+    /** Open or close the proxycheck.io key screen. */
+    fun editProxycheckKey(open: Boolean)
+
+    /** Save your proxycheck.io key ("" removes it). */
+    fun saveProxycheckKey(key: String)
     fun clearLog()
     fun startPhoneImport()
 
@@ -609,7 +628,7 @@ private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () 
     // Verified on the TV for the phone screen closing. Not solved: returning
     // with Home still lands on the top item, because on return Android moves
     // focus to the top item before this runs.
-    val phoneOpen = state.phone != null
+    val phoneOpen = state.phone != null || state.editingKey
     LaunchedEffect(windowFocused, phoneOpen) {
         if (!windowFocused || phoneOpen || !focusedOnce) return@LaunchedEffect
         withFrameNanos {}
@@ -640,6 +659,22 @@ private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () 
             withFrameNanos {}
             tryFocus(row(Dest.Routing))
         }
+    }
+
+    if (state.editingKey) {
+        BackHandler { actions.editProxycheckKey(false) }
+        Surface(
+            Modifier.fillMaxSize(),
+            colors = SurfaceDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground
+            )
+        ) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 58.dp, vertical = 28.dp)) {
+                KeyScreen(state.proxycheckKeySet, actions)
+            }
+        }
+        return
     }
 
     state.phone?.let { phone ->
@@ -1537,6 +1572,47 @@ private fun RightPane(
                     )
                 }
             }
+            item {
+                ListItem(
+                    selected = false,
+                    onClick = actions::toggleLocationCheck,
+                    headlineContent = { Text(stringResource(R.string.location_check)) },
+                    supportingContent = {
+                        Text(stringResource(if (state.locationOn) R.string.location_check_on else R.string.location_check_off))
+                    },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_flag), contentDescription = null) },
+                    trailingContent = { Switch(checked = state.locationOn, onCheckedChange = null) },
+                    modifier = Modifier.info(info, stringResource(R.string.location_check_info))
+                )
+            }
+            if (state.locationOn && state.countries.isNotEmpty()) {
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = actions::checkLocations,
+                        headlineContent = { Text(stringResource(R.string.location_check_now)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (state.locationChecking) R.string.location_checking else R.string.location_check_now_hint
+                                )
+                            )
+                        },
+                        modifier = Modifier.info(info, stringResource(R.string.location_check_now_info))
+                    )
+                }
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = { actions.editProxycheckKey(true) },
+                        headlineContent = { Text(stringResource(R.string.proxycheck_key)) },
+                        supportingContent = {
+                            Text(stringResource(if (state.proxycheckKeySet) R.string.proxycheck_key_set else R.string.proxycheck_key_none))
+                        },
+                        modifier = Modifier.info(info, stringResource(R.string.proxycheck_key_info))
+                    )
+                }
+            }
             items(state.countries, key = { it }) { cc ->
                 // Shown: whether a handshake is still awaited (not its age),
                 // whether the server stopped answering, and the download speed
@@ -1589,6 +1665,7 @@ private fun RightPane(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (down) statusError(focusedRow) else Color.Unspecified
                         )
+                        if (state.locationOn) state.locations[cc]?.let { LocationLines(it, focusedRow) }
                     }
                 }
             }
@@ -2034,6 +2111,123 @@ private fun PhoneQuestion(
             modifier = Modifier.focusRequester(focus)
         )
         ListItem(selected = false, onClick = yes.second, headlineContent = { Text(yes.first) })
+    }
+}
+
+/**
+ * A country's location check: where each service places the exit IP, in
+ * words, with the ones that place it elsewhere or flag it as a VPN in the
+ * warning colour (and said in words, not by colour alone).
+ */
+@Composable
+private fun LocationLines(row: io.github.legogit007.tvrouter.LocationCheck.Row, focused: Boolean) {
+    val style = MaterialTheme.typography.bodyMedium
+    // No exit IP: the tunnel didn't answer, so the other services weren't asked.
+    val failed = row.error ?: if (row.ip == null) row.seen.firstOrNull()?.error ?: "?" else null
+    if (failed != null) {
+        Text(stringResource(R.string.location_failed, failed), style = style, color = statusError(focused))
+        return
+    }
+    val parts = row.seen.map { s ->
+        val where = when {
+            s.error != null -> stringResource(R.string.location_source_error, s.error)
+            s.country != null -> countryName(s.country)
+            s.name != null -> s.name
+            else -> stringResource(R.string.location_unknown)
+        }
+        val flags = listOfNotNull(
+            stringResource(R.string.location_flag_vpn).takeIf { s.vpn },
+            stringResource(R.string.location_flag_proxy).takeIf { s.proxy },
+            stringResource(R.string.location_flag_hosting).takeIf { s.hosting },
+            s.operator
+        )
+        "${s.source}: $where" + if (flags.isEmpty()) "" else " (${flags.joinToString(", ")})"
+    }
+    Text(
+        stringResource(R.string.location_seen, row.ip ?: "?", parts.joinToString(" · ")),
+        style = style
+    )
+    val elsewhere = row.elsewhere
+    if (elsewhere.isNotEmpty()) {
+        Text(
+            stringResource(
+                R.string.location_elsewhere,
+                elsewhere.joinToString(", ") { "${it.source} (${countryName(it.country!!)})" }
+            ),
+            style = style,
+            color = statusError(focused)
+        )
+    } else if (row.flagged) {
+        Text(stringResource(R.string.location_flagged), style = style, color = statusError(focused))
+    }
+}
+
+/**
+ * Your proxycheck.io key, typed with the TV's on-screen keyboard. Focus
+ * starts in the field; Save checks it (letters, digits and hyphens).
+ */
+@Composable
+private fun KeyScreen(keySet: Boolean, actions: UiActions) {
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(Unit) {
+        withFrameNanos {}
+        try {
+            focus.requestFocus()
+        } catch (_: IllegalStateException) {}
+    }
+    Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.proxycheck_key), style = MaterialTheme.typography.headlineSmall)
+        PaneText(stringResource(R.string.proxycheck_key_screen))
+        androidx.compose.foundation.text.BasicTextField(
+            value = text,
+            // Only what a key can hold (ASCII letters, digits, hyphens), so Save can't fail.
+            onValueChange = { v -> text = v.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }.take(64) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.titleMedium.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+                fontFamily = FontFamily.Monospace
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { actions.saveProxycheckKey(text) }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                // A text field keeps the D-pad's Down on TV; move on to Save.
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+                        focusManager.moveFocus(FocusDirection.Down)
+                    } else {
+                        false
+                    }
+                }
+                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                .padding(16.dp)
+        )
+        ListItem(
+            selected = false,
+            enabled = text.isNotEmpty(),
+            onClick = { actions.saveProxycheckKey(text) },
+            headlineContent = { Text(stringResource(R.string.proxycheck_key_save)) }
+        )
+        if (keySet) {
+            ListItem(
+                selected = false,
+                onClick = { actions.saveProxycheckKey("") },
+                headlineContent = { Text(stringResource(R.string.proxycheck_key_remove)) }
+            )
+        }
+        ListItem(
+            selected = false,
+            onClick = { actions.editProxycheckKey(false) },
+            headlineContent = { Text(stringResource(R.string.proxycheck_key_cancel)) }
+        )
     }
 }
 

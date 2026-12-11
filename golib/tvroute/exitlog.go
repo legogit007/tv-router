@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/legogit007/tv-router/golib/internal/geocheck"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -125,28 +126,29 @@ func (e *exitProbe) close() {
 	e.st.Wait()
 }
 
-// checkExit makes one request through t and returns what it saw.
-func (r *Router) checkExit(t *tunnel) (ent exitEntry) {
-	ent = exitEntry{Time: time.Now().Unix(), Country: t.country}
+// withExitStack attaches a check stack to t for one check and calls fn
+// with a dialer that reaches IP addresses through t. Only one check per
+// tunnel runs at a time.
+func (r *Router) withExitStack(t *tunnel, timeout time.Duration, fn func(ctx context.Context, dial geocheck.DialIP)) error {
 	if !t.addr4.IsValid() {
-		ent.Err = "tunnel has no IPv4 address"
-		return ent
+		return errors.New("tunnel has no IPv4 address")
 	}
 	mtu := 1280
 	if t.cfg != nil && t.cfg.MTU > 0 {
 		mtu = t.cfg.MTU
 	}
+	// The exit-IP log and the location check take turns on a tunnel.
+	t.checkMu.Lock()
+	defer t.checkMu.Unlock()
 	pr, err := newExitProbe(t.addr4, mtu)
 	if err != nil {
-		ent.Err = err.Error()
-		return ent
+		return err
 	}
 	if !t.probe.CompareAndSwap(nil, pr) {
 		pr.close()
-		ent.Err = "a check is already running"
-		return ent
+		return errors.New("a check is already running")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), exitTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { // stack → tunnel
@@ -168,42 +170,58 @@ func (r *Router) checkExit(t *tunnel) (ent exitEntry) {
 		pr.close()
 		wg.Wait()
 	}()
+	fn(ctx, func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+		if !ap.Addr().Is4() {
+			return nil, errors.New("the check reaches IPv4 addresses only")
+		}
+		fa := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(ap.Addr().AsSlice()), Port: ap.Port()}
+		return gonet.DialContextTCP(ctx, pr.st, fa, ipv4.ProtocolNumber)
+	})
+	return nil
+}
 
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			fa := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(exitProbeAddr.Addr().AsSlice()), Port: exitProbeAddr.Port()}
-			return gonet.DialContextTCP(ctx, pr.st, fa, ipv4.ProtocolNumber)
-		},
-		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: false,
-	}
-	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exitProbeURL, nil)
+// checkExit makes one request through t and returns what it saw.
+func (r *Router) checkExit(t *tunnel) (ent exitEntry) {
+	ent = exitEntry{Time: time.Now().Unix(), Country: t.country}
+	err := r.withExitStack(t, exitTimeout, func(ctx context.Context, dial geocheck.DialIP) {
+		tr := &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dial(ctx, exitProbeAddr)
+			},
+			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+			DisableKeepAlives: true,
+			ForceAttemptHTTP2: false,
+		}
+		defer tr.CloseIdleConnections()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, exitProbeURL, nil)
+		if err != nil {
+			ent.Err = err.Error()
+			return
+		}
+		start := time.Now()
+		resp, err := (&http.Client{Transport: tr}).Do(req)
+		if err != nil {
+			ent.Err = shortErr(err)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }() // read-only body: a close error changes nothing
+		body, err := io.ReadAll(io.LimitReader(resp.Body, exitBodyLimit))
+		ent.Ms = time.Since(start).Milliseconds()
+		if err != nil {
+			ent.Err = shortErr(err)
+			return
+		}
+		if resp.StatusCode != http.StatusOK {
+			ent.Err = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			return
+		}
+		ent.IP, ent.Loc, ent.Colo = parseTrace(string(body))
+		if ent.IP == "" {
+			ent.Err = "no ip= in the answer"
+		}
+	})
 	if err != nil {
 		ent.Err = err.Error()
-		return ent
-	}
-	start := time.Now()
-	resp, err := (&http.Client{Transport: tr}).Do(req)
-	if err != nil {
-		ent.Err = shortErr(err)
-		return ent
-	}
-	defer func() { _ = resp.Body.Close() }() // read-only body: a close error changes nothing
-	body, err := io.ReadAll(io.LimitReader(resp.Body, exitBodyLimit))
-	ent.Ms = time.Since(start).Milliseconds()
-	if err != nil {
-		ent.Err = shortErr(err)
-		return ent
-	}
-	if resp.StatusCode != http.StatusOK {
-		ent.Err = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		return ent
-	}
-	ent.IP, ent.Loc, ent.Colo = parseTrace(string(body))
-	if ent.IP == "" {
-		ent.Err = "no ip= in the answer"
 	}
 	return ent
 }

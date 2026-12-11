@@ -360,6 +360,8 @@ class MainActivity :
                     lists = lists,
                     adJumpOn = AdJump.enabled(this), adJumpAccess = AdJump.hasAccess(this),
                     finderOn = Blocking.finderEnabled(this),
+                    locationOn = LocationCheck.enabled(this),
+                    proxycheckKeySet = LocationCheck.proxycheckKey(this).isNotEmpty(),
                     autoListsOn = Blocking.autoUpdateEnabled(this), listsChecked = Blocking.autoUpdateChecked(this),
                     loaded = true,
                     localDevices = LocalNetwork.enabled(this), localDevicesSupported = LocalNetwork.supported,
@@ -948,6 +950,93 @@ class MainActivity :
             }
             prober.stopAll()
         }
+    }
+
+    override fun toggleLocationCheck() {
+        dismissNotice()
+        val on = !state.locationOn
+        worker.execute { LocationCheck.setEnabled(this, on) }
+        // Off forgets the results too: nothing of the check is kept.
+        state = state.copy(locationOn = on, locations = if (on) state.locations else emptyMap())
+        append(if (on) "Location check turned on." else "Location check turned off.")
+    }
+
+    /**
+     * Location check: through each country's tunnel, asks Cloudflare,
+     * country.is, ipapi.is and proxycheck.io where they place its exit IP
+     * (golib/internal/geocheck). While routing runs it uses the running
+     * tunnels; otherwise it starts each country's tunnel for the check, as
+     * Check exit IPs does.
+     */
+    override fun checkLocations() {
+        dismissNotice()
+        if (!state.locationOn || state.locationChecking) return
+        state = state.copy(locationChecking = true)
+        // While routing runs, on its own thread: the check can take a while
+        // and the worker must stay free (Stop routing, for one). With routing
+        // off it uses the prober, which only the worker touches.
+        val run: (Runnable) -> Unit = if (RouterVpnService.router != null) {
+            { r -> Thread(r, "location-check").start() }
+        } else {
+            worker::execute
+        }
+        run {
+            val key = LocationCheck.proxycheckKey(this)
+            var rows = emptyList<LocationCheck.Row>()
+            try {
+                val router = RouterVpnService.router
+                val json = if (router != null) {
+                    router.checkLocations(key)
+                } else {
+                    for (cc in store.countries()) {
+                        try {
+                            prober.addTunnel(cc, store.get(cc))
+                        } catch (e: Exception) {
+                            append("[$cc] location check: tunnel failed: ${e.message}")
+                        }
+                    }
+                    try {
+                        prober.checkLocations(key, 45)
+                    } finally {
+                        prober.stopAll()
+                    }
+                }
+                rows = LocationCheck.parse(json)
+                for (r in rows) {
+                    val seen = r.error ?: r.seen.joinToString(", ") { s ->
+                        "${s.source} ${s.country ?: s.name ?: "error: ${s.error}"}" +
+                            listOfNotNull("VPN".takeIf { s.vpn }, "hosting".takeIf { s.hosting }, s.operator)
+                                .let { if (it.isEmpty()) "" else " (${it.joinToString(", ")})" }
+                    }
+                    append("[${r.country}] location of ${r.ip ?: "?"}: $seen")
+                }
+            } catch (e: Exception) {
+                append("Location check failed: ${e.message}")
+            }
+            main.post {
+                state = state.copy(
+                    locationChecking = false,
+                    // This run's results only: a country it didn't reach shows none.
+                    locations = if (state.locationOn) rows.associateBy { it.country } else emptyMap()
+                )
+            }
+        }
+    }
+
+    override fun editProxycheckKey(open: Boolean) {
+        dismissNotice()
+        state = state.copy(editingKey = open)
+    }
+
+    override fun saveProxycheckKey(key: String) {
+        try {
+            LocationCheck.setProxycheckKey(this, key)
+        } catch (e: IllegalArgumentException) {
+            notice(e.message ?: "")
+            return
+        }
+        state = state.copy(editingKey = false, proxycheckKeySet = key.isNotBlank())
+        append(if (key.isBlank()) "proxycheck.io key removed." else "proxycheck.io key saved.")
     }
 
     override fun startPhoneImport() = startPhone(backup = false)

@@ -23,6 +23,9 @@ object Backup {
     private const val SHOW_ALL = "showAllApps"
     private const val UPDATE_DAILY = "updateDaily"
 
+    // The switch only: your proxycheck.io key stays on the TV.
+    private const val LOCATION = "locationCheck"
+
     /** What a restore would bring, for the TV's question. No key material. */
     data class Summary(
         val created: String,
@@ -89,6 +92,7 @@ object Backup {
                     .put(LOCAL, LocalNetwork.enabled(ctx))
                     .put(SHOW_ALL, AppCatalog(ctx).showAll())
                     .put(UPDATE_DAILY, Updater.dailyEnabled(ctx))
+                    .put(LOCATION, LocationCheck.enabled(ctx))
             )
             .put("blockLevels", JSONObject(levels as Map<*, *>))
             .put("homeLevels", JSONObject(home as Map<*, *>))
@@ -182,5 +186,6 @@ object Backup {
         if (has(LOCAL)) LocalNetwork.setEnabled(ctx, s.getBoolean(LOCAL))
         if (has(SHOW_ALL)) AppCatalog(ctx).setShowAll(s.getBoolean(SHOW_ALL))
         if (has(UPDATE_DAILY)) Updater.setDaily(ctx, s.getBoolean(UPDATE_DAILY))
+        if (has(LOCATION)) LocationCheck.setEnabled(ctx, s.getBoolean(LOCATION))
     }
 }
