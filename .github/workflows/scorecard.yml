@@ -25,7 +25,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+      # The scan reads the repository through GitHub's API, which sometimes
+      # answers with a 504 (as on 11/12/2026). The action doesn't retry that,
+      # so a second scan runs if the first one failed. Publishing only allows
+      # approved actions in this job (no run steps), so it can't be a loop.
+      - id: scan
+        continue-on-error: true
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - if: steps.scan.outcome == 'failure'
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
