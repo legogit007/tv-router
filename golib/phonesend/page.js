@@ -11,7 +11,8 @@
     return document.getElementById(id);
   };
   var app = $('app');
-  var form = $('form');
+  var backupMode = !!app && app.getAttribute('data-mode') === 'backup';
+  var form = $(backupMode ? 'backup-form' : 'form');
   if (!app || !form || !window.fetch || !window.FormData) return;
 
   function b64urlToBytes(s) {
@@ -49,6 +50,11 @@
   } catch (e) {
     tvKey = null;
     keyProblem = 'The address is incomplete. Scan the code on the TV again.';
+  }
+
+  if (backupMode) {
+    backupPage();
+    return;
   }
 
   var MAX = 65536;
@@ -437,4 +443,331 @@
     formView.hidden = false;
     window.scrollTo(0, 0);
   });
+
+  // ---- Back up and restore (backup sessions) ----
+  // The passphrase is sealed to the TV's session key like a config upload;
+  // the TV encrypts the backup with it (age, scrypt), so only the encrypted
+  // file comes back to this phone.
+  function backupPage() {
+    var MIN = 15;
+    var MAX_FILE = 1572864;
+    var pass1 = $('pass1');
+    var pass2 = $('pass2');
+    var passHint = $('pass-hint');
+    var backupErr = $('backup-err');
+    var make = $('make');
+    var restoreForm = $('restore-form');
+    var rfile = $('rfile');
+    var rdrop = $('rdrop');
+    var rfileTitle = $('rfile-title');
+    var rfileSub = $('rfile-sub');
+    var rpass = $('rpass');
+    var restoreErr = $('restore-err');
+    var restoreBtn = $('restore');
+    var formView = $('form-view');
+    var resultView = $('result');
+    var resIcon = $('res-icon');
+    var resTitle = $('res-title');
+    var resCode = $('res-code');
+    var resText = $('res-text');
+    var resMore = $('res-more');
+    var download = $('download');
+    var again = $('again');
+    var fileB64 = '';
+    var closedText = 'The TV stopped: Back up with phone was closed or its time ran out. Open it again on the TV.';
+
+    function chars(s) {
+      return Array.from(s).length;
+    }
+    function err(el, msg) {
+      el.textContent = msg || '';
+      el.hidden = !msg;
+      if (msg) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    if (keyProblem) err(backupErr, keyProblem);
+
+    function checkPass() {
+      var n = chars(pass1.value);
+      if (!pass1.value) passHint.textContent = '';
+      else if (n < MIN) passHint.textContent = n + ' of at least ' + MIN + ' characters.';
+      else if (pass2.value && pass2.value !== pass1.value) passHint.textContent = 'The two passphrases differ.';
+      else passHint.textContent = 'Long enough. Write it down before you continue.';
+    }
+    pass1.addEventListener('input', checkPass);
+    pass2.addEventListener('input', checkPass);
+    function showPass(on) {
+      pass1.type = pass2.type = on ? 'text' : 'password';
+      $('show').textContent = on ? 'Hide' : 'Show';
+    }
+    $('show').addEventListener('click', function () {
+      showPass(pass1.type === 'password');
+    });
+    // 20 characters from 32 easy-to-read ones: 100 random bits. 256 is a
+    // multiple of 32, so taking each random byte mod 32 is unbiased.
+    $('suggest').addEventListener('click', function () {
+      var abc = 'abcdefghijkmnpqrstuvwxyz23456789';
+      var b = new Uint8Array(20);
+      crypto.getRandomValues(b);
+      var out = '';
+      for (var i = 0; i < b.length; i++) {
+        if (i && i % 4 === 0) out += '-';
+        out += abc.charAt(b[i] % 32);
+      }
+      pass1.value = pass2.value = out;
+      showPass(true);
+      checkPass();
+    });
+
+    // The code both screens show: SHA-512 of this request's one-time public
+    // key, as the TV computes it (phonesend.CompareCode).
+    function compareCode(pub) {
+      var h = nacl.hash(pub);
+      var n = (h[0] * 16777216 + h[1] * 65536 + h[2] * 256 + h[3]) % 1000000;
+      var s = String(n);
+      while (s.length < 6) s = '0' + s;
+      return s.slice(0, 3) + ' ' + s.slice(3);
+    }
+    // Seals obj to the TV; returns the form body and this request's code.
+    function sealed(obj) {
+      var eph = nacl.box.keyPair();
+      var nonce = nacl.randomBytes(24);
+      var msg = new TextEncoder().encode(JSON.stringify(obj));
+      var boxed = nacl.box(msg, nonce, tvKey, eph.secretKey);
+      var all = new Uint8Array(32 + 24 + boxed.length);
+      all.set(eph.publicKey, 0);
+      all.set(nonce, 32);
+      all.set(boxed, 56);
+      var body = new FormData();
+      body.append('sealed', bytesToB64(all));
+      return { body: body, code: compareCode(eph.publicKey) };
+    }
+    function send(body) {
+      return fetch(location.pathname, {
+        method: 'POST',
+        body: body,
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store'
+      }).then(function (r) {
+        return r
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (j) {
+            return { r: r, j: j };
+          });
+      });
+    }
+
+    var ICONS = { ok: 'M5 13l4 4L19 7', err: 'M6 6l12 12M18 6L6 18' };
+    function setIcon(kind) {
+      while (resIcon.firstChild) resIcon.removeChild(resIcon.firstChild);
+      if (kind === 'wait') {
+        var sp = document.createElement('div');
+        sp.className = 'spin';
+        resIcon.appendChild(sp);
+        return;
+      }
+      var ns = 'http://www.w3.org/2000/svg';
+      var svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2.5');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      var p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', ICONS[kind]);
+      svg.appendChild(p);
+      resIcon.appendChild(svg);
+    }
+    function showResult(kind, title, body, more, code, canBack) {
+      formView.hidden = true;
+      resultView.hidden = false;
+      resultView.className = 'card result' + (kind === 'ok' ? ' ok' : kind === 'err' ? ' err' : '');
+      setIcon(kind);
+      resTitle.textContent = title;
+      resCode.textContent = code || '';
+      resCode.hidden = !code;
+      resText.textContent = body || '';
+      resMore.textContent = more || '';
+      download.hidden = true;
+      again.hidden = !canBack;
+      resTitle.focus();
+    }
+
+    // Waits for the TV's answer to request id; onState gets ready,
+    // imported, declined or failed (with the TV's message).
+    function poll(id, onState) {
+      var stopAt = Date.now() + 20 * 60 * 1000;
+      var misses = 0;
+      function tick() {
+        if (Date.now() > stopAt) {
+          showResult('err', 'Still waiting for the TV', 'Answer the question on the TV, then try again.', '', '', true);
+          return;
+        }
+        fetch(location.pathname + '/status?id=' + encodeURIComponent(id), {
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store'
+        })
+          .then(function (r) {
+            if (r.status === 410) throw new Error('closed');
+            return r.json();
+          })
+          .then(function (j) {
+            misses = 0;
+            if (j.state === 'waiting') setTimeout(tick, 1500);
+            else onState(j.state, j.message || '');
+          })
+          .catch(function () {
+            if (++misses >= 3) {
+              showResult('err', 'Back up with phone is closed', closedText, '', '', false);
+              return;
+            }
+            setTimeout(tick, 2000);
+          });
+      }
+      setTimeout(tick, 1200);
+    }
+    function failed(x, el) {
+      if (x.r.status === 410) {
+        showResult('err', 'Back up with phone is closed', closedText, '', '', false);
+        return;
+      }
+      err(el, x.j.message || 'The TV refused it (error ' + x.r.status + ').');
+    }
+    var unreachable =
+      'Couldn’t reach the TV. Check that Back up with phone is still open on the TV and that this phone is on the same Wi-Fi.';
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      err(backupErr, '');
+      if (!tvKey) return err(backupErr, keyProblem);
+      if (chars(pass1.value) < MIN) return err(backupErr, 'Use a passphrase of at least ' + MIN + ' characters.');
+      if (pass1.value !== pass2.value) return err(backupErr, 'The two passphrases differ.');
+      var req;
+      try {
+        req = sealed({ action: 'backup', passphrase: pass1.value });
+      } catch (x) {
+        return err(backupErr, 'This browser couldn’t encrypt the passphrase. Update it, or try another browser.');
+      }
+      make.disabled = true;
+      send(req.body).then(
+        function (x) {
+          make.disabled = false;
+          if (!x.r.ok || !x.j.ok) return failed(x, backupErr);
+          pass1.value = pass2.value = '';
+          showResult(
+            'wait',
+            'Now look at your TV',
+            'Check that the TV shows this code, then choose Allow on the TV.',
+            'If the code is different, choose Don’t allow: someone else asked.',
+            req.code,
+            false
+          );
+          poll(x.j.id, function (state, message) {
+            if (state === 'ready') {
+              showResult(
+                'ok',
+                'Your backup is ready',
+                'Save the file somewhere safe, such as your files or a password manager. It opens only with your passphrase.',
+                'The file name ends in .age. You can also open it on a computer with the age tool.',
+                '',
+                true
+              );
+              download.href = location.pathname + '/backup?id=' + encodeURIComponent(x.j.id);
+              download.hidden = false;
+            } else if (state === 'declined') {
+              showResult('err', 'No backup made', 'Don’t allow was chosen on the TV.', '', '', true);
+            } else {
+              showResult('err', 'The TV couldn’t make the backup', message, '', '', true);
+            }
+          });
+        },
+        function () {
+          make.disabled = false;
+          err(backupErr, unreachable);
+        }
+      );
+    });
+
+    rfile.addEventListener('change', function () {
+      fileB64 = '';
+      var f = rfile.files && rfile.files[0];
+      rdrop.className = 'drop';
+      rfileTitle.textContent = f ? f.name : 'Choose the backup file';
+      rfileSub.textContent = 'A .age file from TV Router';
+      if (!f) return;
+      if (f.size > MAX_FILE || f.size === 0) {
+        rdrop.className = 'drop bad';
+        rfileSub.textContent = 'This isn’t a TV Router backup (wrong size).';
+        return;
+      }
+      var rd = new FileReader();
+      rd.onload = function () {
+        fileB64 = bytesToB64(new Uint8Array(rd.result));
+        rdrop.className = 'drop has';
+        rfileSub.textContent = 'Ready to send';
+      };
+      rd.onerror = function () {
+        rdrop.className = 'drop bad';
+        rfileSub.textContent = 'Couldn’t read this file.';
+      };
+      rd.readAsArrayBuffer(f);
+    });
+
+    restoreForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      err(restoreErr, '');
+      if (!tvKey) return err(restoreErr, keyProblem);
+      if (!fileB64) return err(restoreErr, 'Choose the backup file.');
+      if (!rpass.value) return err(restoreErr, 'Type the backup’s passphrase.');
+      var req;
+      try {
+        req = sealed({ action: 'restore', passphrase: rpass.value, file: fileB64 });
+      } catch (x) {
+        return err(restoreErr, 'This browser couldn’t encrypt the passphrase. Update it, or try another browser.');
+      }
+      restoreBtn.disabled = true;
+      restoreBtn.textContent = 'Checking…';
+      send(req.body).then(
+        function (x) {
+          restoreBtn.disabled = false;
+          restoreBtn.textContent = 'Send to TV';
+          if (!x.r.ok || !x.j.ok) return failed(x, restoreErr);
+          rpass.value = '';
+          showResult(
+            'wait',
+            'Now look at your TV',
+            'Choose Restore on the TV to replace its setup with this backup.',
+            'Nothing changes until you do.',
+            '',
+            false
+          );
+          poll(x.j.id, function (state, message) {
+            if (state === 'imported') {
+              showResult('ok', 'Backup restored', message, '', '', true);
+            } else if (state === 'declined') {
+              showResult('err', 'Not restored', 'Don’t restore was chosen on the TV.', '', '', true);
+            } else {
+              showResult('err', 'The TV couldn’t restore it', message, '', '', true);
+            }
+          });
+        },
+        function () {
+          restoreBtn.disabled = false;
+          restoreBtn.textContent = 'Send to TV';
+          err(restoreErr, unreachable);
+        }
+      );
+    });
+
+    again.addEventListener('click', function () {
+      resultView.hidden = true;
+      formView.hidden = false;
+      window.scrollTo(0, 0);
+    });
+  }
 })();

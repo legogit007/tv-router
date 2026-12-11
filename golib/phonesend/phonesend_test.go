@@ -28,6 +28,10 @@ type fakeEvents struct {
 	busy    bool
 	opened  []string
 	stopped chan string
+	// Backup sessions.
+	codes     []string
+	restores  []string
+	summaries []string
 }
 
 func newFake() *fakeEvents { return &fakeEvents{stopped: make(chan string, 1)} }
@@ -43,6 +47,25 @@ func (f *fakeEvents) Offer(cc, summary, text, from string) bool {
 	return true
 }
 func (f *fakeEvents) Log(string) {}
+func (f *fakeEvents) BackupRequested(code, from string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.busy {
+		return false
+	}
+	f.codes = append(f.codes, code)
+	return true
+}
+func (f *fakeEvents) RestoreOffered(summary, payload, from string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.busy {
+		return false
+	}
+	f.restores = append(f.restores, payload)
+	f.summaries = append(f.summaries, summary)
+	return true
+}
 func (f *fakeEvents) Opened(ip string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -69,7 +92,7 @@ func startTest(t *testing.T, ttl int) (*Receiver, *fakeEvents, Info, *http.Clien
 	t.Helper()
 	ev := newFake()
 	r := NewReceiver(ev)
-	out, err := r.start("127.0.0.1", ttl, true)
+	out, err := r.start("127.0.0.1", ttl, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +452,7 @@ func TestStopIdempotentAndNoRestart(t *testing.T) {
 	if got := <-ev.stopped; got == "" {
 		t.Fatal("no reason")
 	}
-	if _, err := r.start("127.0.0.1", 60, true); err == nil {
+	if _, err := r.start("127.0.0.1", 60, true, false); err == nil {
 		t.Fatal("a stopped receiver must not start again")
 	}
 }
@@ -467,7 +490,7 @@ func FuzzReadForm(f *testing.F) {
 	f.Fuzz(func(t *testing.T, ct string, body []byte) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://h/", bytes.NewReader(body))
 		req.Header.Set("Content-Type", ct)
-		sealed, err := readForm(req)
+		sealed, err := readForm(req, MaxBody)
 		if err != nil {
 			return
 		}

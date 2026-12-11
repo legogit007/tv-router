@@ -107,6 +107,27 @@ object Blocking {
 
     fun setLevel(ctx: Context, pkg: String, level: Level) = prefs(ctx).edit { putInt("level:$pkg", level.code) }
 
+    /** Every per-app level you chose ([level], [homeLevel]), for a backup. */
+    fun levelsForBackup(ctx: Context): Pair<Map<String, Int>, Map<String, Int>> {
+        val all = prefs(ctx).all
+        fun pick(prefix: String) = all.filterKeys { it.startsWith(prefix) }
+            .mapNotNull { (k, v) -> (v as? Int)?.let { k.removePrefix(prefix) to it } }
+            .toMap()
+        return pick("level:") to pick("homeLevel:")
+    }
+
+    /** Replaces every per-app level (and ends any pause) with a backup's. */
+    fun restoreLevels(ctx: Context, levels: Map<String, Int>, home: Map<String, Int>) {
+        val codes = Level.entries.map { it.code }.toSet()
+        prefs(ctx).edit {
+            for (k in prefs(ctx).all.keys) {
+                if (k.startsWith("level:") || k.startsWith("homeLevel:") || k.startsWith("pause:")) remove(k)
+            }
+            levels.filterValues { it in codes }.forEach { (p, l) -> putInt("level:$p", l) }
+            home.filterValues { it in codes }.forEach { (p, l) -> putInt("homeLevel:$p", l) }
+        }
+    }
+
     /**
      * Level for [pkg] while it has no country. Off unless you chose one, so
      * apps on the normal connection stay outside the VPN as before. Kept
@@ -237,6 +258,18 @@ object Blocking {
         check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
         RouterVpnService.router?.setAllowList(text)
         return next
+    }
+
+    /** Replaces your allowed sites with [names] (restoring a backup). Worker thread. */
+    @Synchronized
+    fun replaceAllowed(ctx: Context, names: List<String>) {
+        val next = names.fold(emptyList<String>()) { acc, n -> withAllowed(acc, n, true) }
+        val d = dir(ctx).apply { mkdirs() }
+        val text = if (next.isEmpty()) "" else next.joinToString("\n", postfix = "\n")
+        val tmp = File(d, "$ALLOW.tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
+        RouterVpnService.router?.setAllowList(text)
     }
 
     /** Copies the bundled lists when this app version hasn't yet. Worker thread. */

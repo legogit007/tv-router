@@ -171,6 +171,20 @@ class RouterVpnService : VpnService() {
         }
 
         /**
+         * Applies everything again while routing runs (a restored backup):
+         * the running service rebuilds routing from the stores.
+         */
+        fun restartIfRunning(ctx: android.content.Context, reason: String) {
+            if (router == null) return
+            try {
+                ctx.startService(Intent(ctx, RouterVpnService::class.java).setAction(ACTION_RESTART))
+                log("$reason: applying it to routing now.")
+            } catch (e: Exception) {
+                log("$reason: it applies the next time routing starts (${e.javaClass.simpleName}).")
+            }
+        }
+
+        /**
          * Lines go to the in-app log. They reach logcat only in debug builds:
          * they name apps, UIDs and destination addresses, and Android's "Log
          * Info Disclosure" guidance says to sanitize logcat output in non-debug
