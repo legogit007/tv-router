@@ -24,10 +24,4 @@
          jobs ("Off" for routing, a single app, location checks) keep separate
          keys, so a translation can word each one for its context. -->
     <issue id="DuplicateStrings" severity="ignore" />
-    <!-- The TV banners are drawn by branding/logo.swift, which writes PNG.
-         Converting the output by hand would be undone the next time the
-         logo is regenerated. -->
-    <issue id="ConvertToWebp">
-        <ignore path="src/main/res/mipmap-*/banner.png" />
-    </issue>
 </lint>
