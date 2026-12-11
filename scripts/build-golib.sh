@@ -40,6 +40,12 @@ GOTOOLCHAIN=$(sed -n 's/^toolchain //p' "$ROOT/golib/go.mod")
 [ -n "$GOTOOLCHAIN" ] || die "golib/go.mod has no toolchain line"
 export GOTOOLCHAIN
 
+# The NDK's clang for macOS and for Linux are built differently, and each
+# writes its own build description into every object's .comment section.
+# -fno-ident leaves it out, so the C parts of the library are the same from
+# either host. -O2 -g are Go's defaults for CGO_CFLAGS.
+export CGO_CFLAGS="-O2 -g -fno-ident"
+
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/bin"
 cp -R "$ROOT/golib" "$BUILD_DIR/golib"
@@ -67,4 +73,8 @@ mkdir -p "$ROOT/android/app/libs"
 cp "$BUILD_DIR/golib.aar" "$ROOT/android/app/libs/golib.aar"
 cd "$ROOT"
 rm -rf "$BUILD_DIR"
-echo "android/app/libs/golib.aar $(shasum -a 256 android/app/libs/golib.aar | cut -d' ' -f1)"
+# Hashes to compare with a build made elsewhere.
+shasum -a 256 android/app/libs/golib.aar
+for abi in arm64-v8a armeabi-v7a; do
+  echo "$(unzip -p android/app/libs/golib.aar "jni/$abi/libgojni.so" | shasum -a 256 | cut -d' ' -f1)  jni/$abi/libgojni.so"
+done

@@ -334,9 +334,14 @@ What keeps the build reproducible, and must stay that way:
 
 - The Go library is built only with `scripts/build-golib.sh`: the toolchain
   pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
-  build folder, NDK 28.2.13676358 and Temurin 21's `javac`.
-- The release is built from a clean checkout of the tagged commit. AGP writes
-  the commit into the APK (`META-INF/version-control-info.textproto`).
+  build folder, NDK 28.2.13676358 (C compiled with `-fno-ident`, as the
+  macOS and Linux NDKs describe themselves differently) and Temurin 21's
+  `javac`. A Mac and Linux give the same library.
+- The release is built from a clean checkout of the tagged commit. The APK
+  doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
+  finds none (git's folder is one level up) and writes
+  `NO_SUPPORTED_VCS_FOUND` into `META-INF/version-control-info.textproto`,
+  the same on every machine.
 - Release APKs are signed with `--alignment-preserved` (section 4).
 - If the CI job fails, download its `unreproducible-apks` artifact and compare
   the two APKs with [diffoscope](https://diffoscope.org) to find the file that

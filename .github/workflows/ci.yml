@@ -184,13 +184,10 @@ jobs:
           cp -R ~/.gradle/wrapper "$GRADLE_USER_HOME/"
           scripts/build-golib.sh
           cd android
-          # --info names every transform; the log goes to a file as it is long.
-          if ! ../scripts/gradle-ci.sh --no-daemon --info assembleRelease > "$RUNNER_TEMP/second-build.log" 2>&1; then
-            tail -n 200 "$RUNNER_TEMP/second-build.log"
-            exit 1
-          fi
-          # Evidence that this build did its own work and downloaded nothing.
-          echo "Artifact transforms run: $(grep -c '^Transforming ' "$RUNNER_TEMP/second-build.log" || true)"
+          ../scripts/gradle-ci.sh --no-daemon assembleRelease
+          # Evidence that this build ran its own artifact transforms (each
+          # leaves a workspace in its Gradle home) and downloaded nothing.
+          echo "Artifact transforms run: $(find "$GRADLE_USER_HOME"/caches/*/transforms -mindepth 1 -maxdepth 1 -type d | wc -l)"
           echo "Files downloaded: $(find "$GRADLE_USER_HOME/caches/modules-2/files-2.1" -type f 2>/dev/null | wc -l)"
       - name: Compare
         run: |
