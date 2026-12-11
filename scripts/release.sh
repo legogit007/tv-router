@@ -72,7 +72,11 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 APK="$OUT/$APK_NAME"
 
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ALIAS" --out "$APK" "$UNSIGNED"
+# --alignment-preserved: without it apksigner re-pads every stored entry, so
+# the signed APK no longer matches an independent build of the same commit
+# apart from the signature, which is what F-Droid's reproducible-build check
+# copies the signature onto.
+"$BUILD_TOOLS/apksigner" sign --alignment-preserved --ks "$KEYSTORE" --ks-key-alias "$ALIAS" --out "$APK" "$UNSIGNED"
 rm -f "$APK.idsig" # v4 signature file, only used by incremental adb installs
 
 CERTS=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")
