@@ -31,6 +31,9 @@ that credits you, unless you'd rather not be named.
 - Blocking bypasses that let a routed app reach a host on a blocklist
 - The Send from phone page: anything that lets another device on the network read
   or replace a config
+- Back up with phone: anything that reads a backup without its passphrase,
+  gets a backup made without **Allow** on the TV, or changes the TV's setup
+  without **Restore**
 - Signed list updates: anything that gets an unsigned or altered list accepted
 - In-app updates: anything that gets an APK installed that isn't an official
   release signed with the release key, or an older version

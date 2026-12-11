@@ -48,9 +48,48 @@ const fileIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 var page = template.Must(template.New("p").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="` + referrerPolicy + `"><meta name="color-scheme" content="light dark">
-<title>Send to TV Router</title><style>{{.CSS}}</style></head><body>
-<main id="app" data-known="{{.Known}}" data-key="{{.Key}}">
-<header class="top"><div class="logo">` + tvIcon + `</div>
+<title>{{if .Backup}}Back up TV Router{{else}}Send to TV Router{{end}}</title><style>{{.CSS}}</style></head><body>
+<main id="app" data-known="{{.Known}}" data-key="{{.Key}}"{{if .Backup}} data-mode="backup"{{end}}>
+{{if .Backup}}<header class="top"><div class="logo">` + tvIcon + `</div>
+<div><h1>Back up TV Router</h1><p class="sub">Keep your countries and settings safe on this phone</p></div></header>
+{{if .Msg}}<p class="banner {{.Class}}" role="status">{{.Msg}}</p>{{end}}
+{{if .Form}}<noscript><p class="banner err">This page needs JavaScript: it encrypts your passphrase on this phone before sending it to the TV.</p></noscript>
+<div id="form-view">
+<form id="backup-form" method="post" enctype="multipart/form-data">
+<section class="card"><h2><span class="num">1</span>Make a backup</h2>
+<p class="hint">The TV encrypts your WireGuard configs, apps and settings with a passphrase you choose here. Only that passphrase opens the file: write it down somewhere safe. Nobody can recover it.</p>
+<label for="pass1">Passphrase (at least 15 characters)</label>
+<input type="password" id="pass1" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="15" maxlength="1024">
+<label class="gap" for="pass2">Type it again</label>
+<input type="password" id="pass2" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="15" maxlength="1024">
+<div class="row"><button class="btn ghost" id="suggest" type="button">Suggest one</button><button class="btn ghost" id="show" type="button">Show</button></div>
+<p class="hint" id="pass-hint" aria-live="polite"></p>
+<p class="banner err" id="backup-err" role="alert" hidden></p>
+<button class="btn" id="make" type="submit">Make backup</button>
+</section>
+</form>
+<form id="restore-form" method="post" enctype="multipart/form-data">
+<section class="card"><h2><span class="num">2</span>Or restore a backup</h2>
+<label class="drop" id="rdrop">` + fileIcon + `<div><b id="rfile-title">Choose the backup file</b><span id="rfile-sub">A .age file from TV Router</span></div>
+<input id="rfile" type="file" accept=".age,application/octet-stream" aria-describedby="rfile-sub"></label>
+<label class="gap" for="rpass">Its passphrase</label>
+<input type="password" id="rpass" autocomplete="current-password" autocapitalize="off" spellcheck="false" maxlength="1024">
+<p class="banner err" id="restore-err" role="alert" hidden></p>
+<button class="btn gap" id="restore" type="submit">Send to TV</button>
+<p class="hint">Restoring replaces the countries, apps and settings on the TV. Nothing changes until you choose <b>Restore</b> on the TV.</p>
+</section>
+</form>
+</div>
+<section class="card result" id="result" hidden aria-live="polite">
+<div class="icon" id="res-icon"></div>
+<h2 id="res-title" tabindex="-1"></h2>
+<p class="code" id="res-code" hidden></p>
+<p id="res-text"></p><p id="res-more"></p>
+<a class="btn" id="download" hidden>Save the backup file</a>
+<button class="btn ghost" id="again" type="button">Back</button>
+</section>
+<script>{{.Nacl}}</script><script>{{.JS}}</script>{{end}}
+{{else}}<header class="top"><div class="logo">` + tvIcon + `</div>
 <div><h1>Send to TV Router</h1><p class="sub">Add a country from this phone</p></div></header>
 {{if .Msg}}<p class="banner {{.Class}}" role="status">{{.Msg}}</p>{{end}}
 {{if .Form}}<noscript><p class="banner err">This page needs JavaScript: it encrypts the file on this phone before sending it to the TV.</p></noscript>
@@ -79,7 +118,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 <p id="res-text"></p><p id="res-more"></p>
 <button class="btn ghost" id="again" type="button">Send another country</button>
 </section>
-<script>{{.Nacl}}</script><script>{{.JS}}</script>{{end}}
+<script>{{.Nacl}}</script><script>{{.JS}}</script>{{end}}{{end}}
 </main></body></html>`))
 
 type pageData struct {
@@ -88,4 +127,5 @@ type pageData struct {
 	Known, Key string
 	Msg, Class string
 	Form       bool
+	Backup     bool // a backup session (backup.go)
 }

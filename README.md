@@ -152,6 +152,11 @@ Streamer.
 4. **Choose blocking.** On each app's pane, pick a blocking level. Apps on the
    normal connection can be filtered too (off by default).
 
+**Keep a backup.** *Countries › Back up with phone* saves your countries, keys,
+apps and settings to a file on your phone, encrypted with a passphrase you
+choose there (the [age](https://age-encryption.org) format), and restores it
+on this or another TV ([how it works](docs/send-from-phone.md#backup-and-restore)).
+
 ## Privacy and permissions
 
 TV Router has no analytics, no ads and no account. It makes no network calls of
@@ -167,7 +172,7 @@ the update check and the optional daily list download, and each is listed with w
 | Start at boot | So routed apps aren't left on the normal connection after a restart or update. |
 | Install unknown apps (granted in Settings when you first install an update) | Only for *Updates*, to install a newer official release of TV Router itself. |
 | Update without asking again | Only for *Updates*: after you select Install, Android doesn't ask a second time. |
-| Local network (Android 17 and later) | Only for Send from phone, which listens on your Wi-Fi while its QR code is shown. |
+| Local network (Android 17 and later) | Only for Send from phone and Back up with phone, which listen on your Wi-Fi while their QR code is shown. |
 | Notification access (optional, granted in Settings) | Only for Ad jump, to see YouTube's media session. Every notification type is switched off for TV Router. |
 
 TV Router lists only apps that appear on the TV's home screen; it doesn't ask

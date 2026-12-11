@@ -287,8 +287,22 @@ data class PhoneUi(
     /** Address of a phone that opened the page, once one has. */
     val connectedFrom: String? = null,
     val pending: PendingUi? = null,
-    val message: String? = null
+    val message: String? = null,
+    /** "Back up with phone" rather than "Send from phone". */
+    val backup: Boolean = false,
+    /** A phone asked for a backup: Allow / Don't allow. */
+    val ask: BackupAskUi? = null,
+    /** A backup to restore: Restore / Don't restore. */
+    val restore: RestoreUi? = null,
+    /** Encrypting a backup or restoring one. */
+    val working: Boolean = false
 )
+
+/** A phone's backup request, with the code its page shows. */
+data class BackupAskUi(val code: String, val fromIp: String)
+
+/** What a restore would bring. No key material. */
+data class RestoreUi(val summary: io.github.legogit007.tvrouter.Backup.Summary, val fromIp: String)
 
 /** A received config awaiting Import / Don't import. No key material. */
 data class PendingUi(
@@ -328,7 +342,16 @@ interface UiActions {
     fun checkExitIps()
     fun clearLog()
     fun startPhoneImport()
+
+    /** "Back up with phone": make an encrypted backup on the phone, or restore one. */
+    fun startPhoneBackup()
     fun stopPhoneImport()
+
+    /** Allow the phone's backup request (encrypt and hand it over), or don't. */
+    fun answerBackup(allow: Boolean)
+
+    /** Replace this TV's setup with the phone's backup, or don't. */
+    fun answerRestore(restore: Boolean)
 
     /** Import the phone's config ([asSpare]: as a spare for a country you have), or don't. */
     fun answerPhoneImport(import: Boolean, asSpare: Boolean)
@@ -1489,6 +1512,16 @@ private fun RightPane(
                     modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.phone_send_info))
                 )
             }
+            item {
+                ListItem(
+                    selected = false,
+                    onClick = actions::startPhoneBackup,
+                    headlineContent = { Text(stringResource(R.string.backup_phone)) },
+                    supportingContent = { Text(stringResource(R.string.backup_phone_hint)) },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_key), contentDescription = null) },
+                    modifier = Modifier.info(info, stringResource(R.string.backup_phone_info))
+                )
+            }
             // Test each country's tunnel speed (routing must be off).
             if (state.countries.isNotEmpty()) {
                 item {
@@ -1792,7 +1825,7 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
     }
     val focus = remember { FocusRequester() }
     val pending = phone.pending
-    LaunchedEffect(pending) {
+    LaunchedEffect(pending, phone.ask, phone.restore, phone.working) {
         withFrameNanos {}
         try {
             focus.requestFocus()
@@ -1800,8 +1833,50 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Text(stringResource(R.string.phone_send), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            stringResource(if (phone.backup) R.string.backup_phone else R.string.phone_send),
+            style = MaterialTheme.typography.headlineSmall
+        )
         Spacer(Modifier.height(16.dp))
+        phone.ask?.let { ask ->
+            PhoneQuestion(
+                lines = listOf(
+                    stringResource(R.string.backup_ask_title) to true,
+                    stringResource(R.string.backup_ask_code) to false,
+                    ask.code to true,
+                    stringResource(R.string.phone_confirm_from, ask.fromIp) to false,
+                    stringResource(R.string.backup_ask_check) to false
+                ),
+                no = stringResource(R.string.backup_dont_allow) to { actions.answerBackup(false) },
+                yes = stringResource(R.string.backup_allow) to { actions.answerBackup(true) },
+                focus = focus
+            )
+            return@Column
+        }
+        phone.restore?.let { r ->
+            val sum = r.summary
+            PhoneQuestion(
+                lines = listOf(
+                    stringResource(R.string.restore_title) to true,
+                    stringResource(R.string.phone_confirm_from, r.fromIp) to false,
+                    stringResource(R.string.restore_made, sum.created.take(10), sum.appVersion) to false,
+                    stringResource(
+                        R.string.restore_countries,
+                        sum.countries.entries.joinToString(", ") { (cc, n) -> "${countryName(cc)} ($n)" }
+                    ) to false,
+                    pluralStringResource(R.plurals.restore_apps, sum.apps, sum.apps, sum.routes) to false,
+                    stringResource(R.string.restore_replaces) to false
+                ),
+                no = stringResource(R.string.restore_dont) to { actions.answerRestore(false) },
+                yes = stringResource(R.string.restore_do) to { actions.answerRestore(true) },
+                focus = focus
+            )
+            return@Column
+        }
+        if (phone.working) {
+            PaneText(stringResource(R.string.backup_working))
+            return@Column
+        }
         if (pending != null) {
             Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 // The question's details: read, not pressed.
@@ -1888,9 +1963,14 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    PhoneStep(stringResource(R.string.phone_step2_title))
-                    PaneText(stringResource(R.string.phone_step2))
-                    PaneText(stringResource(R.string.phone_encrypted))
+                    PhoneStep(stringResource(if (phone.backup) R.string.backup_step2_title else R.string.phone_step2_title))
+                    if (phone.backup) {
+                        PaneText(stringResource(R.string.backup_step2))
+                        PaneText(stringResource(R.string.backup_encrypted))
+                    } else {
+                        PaneText(stringResource(R.string.phone_step2))
+                        PaneText(stringResource(R.string.phone_encrypted))
+                    }
                     if (phone.connectedFrom == null) PaneText(stringResource(R.string.phone_trouble))
                     phone.message?.let { PaneText(it) }
                 }
@@ -1922,6 +2002,39 @@ private fun TimeLeft(expiresAtMillis: Long) {
     }
     val left = ((expiresAtMillis - now) / 1000).coerceAtLeast(0)
     PaneText(stringResource(R.string.phone_time_left, left / 60, left % 60))
+}
+
+/**
+ * A yes/no question on the phone screen: details to read (pairs of text and
+ * whether it's a heading), then the buttons, with focus on [no] so a stray
+ * press changes nothing.
+ */
+@Composable
+private fun PhoneQuestion(
+    lines: List<Pair<String, Boolean>>,
+    no: Pair<String, () -> Unit>,
+    yes: Pair<String, () -> Unit>,
+    focus: FocusRequester
+) {
+    Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ScrollingText(Modifier.weight(1f, fill = false)) {
+            for ((text, big) in lines) {
+                if (big) {
+                    PaneText(text, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                } else {
+                    PaneText(text)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        ListItem(
+            selected = false,
+            onClick = no.second,
+            headlineContent = { Text(no.first) },
+            modifier = Modifier.focusRequester(focus)
+        )
+        ListItem(selected = false, onClick = yes.second, headlineContent = { Text(yes.first) })
+    }
 }
 
 /** A numbered step heading on the phone screen, in the primary colour. */
