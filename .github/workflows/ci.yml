@@ -121,7 +121,7 @@ jobs:
             "https://github.com/ktlint/ktlint/releases/download/$KTLINT_VERSION/ktlint"
           echo "$KTLINT_SHA256  $RUNNER_TEMP/ktlint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/ktlint"
-          "$RUNNER_TEMP/ktlint" "android/app/src/**/*.kt" "android/**/*.kts"
+          "$RUNNER_TEMP/ktlint" "android/app/src/**/*.kt" "android/baselineprofile/src/**/*.kt" "android/**/*.kts"
 
   phone-page:
     name: Phone page lint

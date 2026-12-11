@@ -9,6 +9,7 @@ android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
+android/baselineprofile/build/
 android/local.properties
 
 # Built Go library: build it with gomobile (docs/building.md), never commit it
