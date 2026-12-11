@@ -67,7 +67,7 @@ object AutoStart {
 
     /**
      * Called by GuardService (":guard" process) after the main process died
-     * while routing ran. Doesn't read RouterVpnService.router: that belongs to
+     * while routing ran. Doesn't read RoutingState.router: that belongs to
      * the dead process. VpnService.prepare() has no side effect here: TV
      * Router is still the prepared VPN (only onRevoke, which clears the live
      * marker first, would change that), so Vpn.prepare returns true at once.
@@ -88,19 +88,19 @@ object AutoStart {
 
     /** Starts routing if the user wants it, consent still holds, and it isn't running. */
     fun tryStart(ctx: Context, reason: String) {
-        if (!isWanted(ctx) || RouterVpnService.router != null) return
+        if (!isWanted(ctx) || RoutingState.router != null) return
         if (VpnService.prepare(ctx) != null) {
-            RouterVpnService.log("$reason: VPN permission is no longer granted; open TV Router to allow it.")
+            RoutingState.log("$reason: VPN permission is no longer granted; open TV Router to allow it.")
             return
         }
         try {
             ctx.startForegroundService(
                 Intent(ctx, RouterVpnService::class.java).setAction(RouterVpnService.ACTION_START)
             )
-            RouterVpnService.log("$reason: restarting routing.")
+            RoutingState.log("$reason: restarting routing.")
         } catch (e: Exception) {
             // ForegroundServiceStartNotAllowedException when no exemption applies.
-            RouterVpnService.log("$reason: Android did not allow a background start (${e.javaClass.simpleName}).")
+            RoutingState.log("$reason: Android did not allow a background start (${e.javaClass.simpleName}).")
         }
     }
 }

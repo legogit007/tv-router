@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
         // left routing on, opening the app turns it back on. A foreground
         // activity may start a foreground service.
         AutoStart.tryStart(this, "App opened")
-        if (AutoStart.isWanted(this) || RouterVpnService.router != null) askNotificationsOnce()
+        if (AutoStart.isWanted(this) || RoutingState.router != null) askNotificationsOnce()
         vm.refresh() // picks up configs imported over adb and the battery choice
         resumed = true
         showUpdateConfirm()

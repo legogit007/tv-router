@@ -197,7 +197,7 @@ object Blocking {
             r.setAppLevels(spec.toString())
             r.setStitchRules(stitch.toString())
         } catch (e: Exception) {
-            RouterVpnService.log("Per-app blocking levels not applied: ${e.javaClass.simpleName}: ${e.message}")
+            RoutingState.log("Per-app blocking levels not applied: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -213,7 +213,7 @@ object Blocking {
 
     fun setFinderEnabled(ctx: Context, on: Boolean) {
         prefs(ctx).edit { putBoolean(KEY_FINDER, on) }
-        RouterVpnService.router?.setCandidates(on && enabled(ctx))
+        RoutingState.router?.setCandidates(on && enabled(ctx))
     }
 
     fun setEnabled(ctx: Context, on: Boolean) {
@@ -256,7 +256,7 @@ object Blocking {
         val tmp = File(d, "$ALLOW.tmp")
         tmp.writeText(text, Charsets.UTF_8)
         check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
-        RouterVpnService.router?.setAllowList(text)
+        RoutingState.router?.setAllowList(text)
         return next
     }
 
@@ -269,7 +269,7 @@ object Blocking {
         val tmp = File(d, "$ALLOW.tmp")
         tmp.writeText(text, Charsets.UTF_8)
         check(tmp.renameTo(File(d, ALLOW))) { "could not save $ALLOW" }
-        RouterVpnService.router?.setAllowList(text)
+        RoutingState.router?.setAllowList(text)
     }
 
     /** Copies the bundled lists when this app version hasn't yet. Worker thread. */
@@ -364,10 +364,10 @@ object Blocking {
             } else {
                 try {
                     load(true)
-                    RouterVpnService.log("Using signed updates of: ${updated.joinToString(", ")}.")
+                    RoutingState.log("Using signed updates of: ${updated.joinToString(", ")}.")
                 } catch (e: Exception) {
                     // A bad update must never cost blocking: use the built-in lists.
-                    RouterVpnService.log("Updated lists didn't load (${e.message}); using the built-in lists.")
+                    RoutingState.log("Updated lists didn't load (${e.message}); using the built-in lists.")
                     load(false)
                 }
             }
@@ -378,17 +378,17 @@ object Blocking {
                     r.loadAdList(File(d, ADS).path) // the built-in copy
                 } catch (e2: Exception) {
                     // Only "Trackers and ads" apps lose their extra list; the rest is on.
-                    RouterVpnService.log("\"Trackers and ads\" list couldn't load: ${e2.javaClass.simpleName}: ${e2.message}")
+                    RoutingState.log("\"Trackers and ads\" list couldn't load: ${e2.javaClass.simpleName}: ${e2.message}")
                 }
                 if (isUpdate(ctx, ADS)) {
-                    RouterVpnService.log("Updated \"Trackers and ads\" list didn't load (${e.message}); using the built-in one.")
+                    RoutingState.log("Updated \"Trackers and ads\" list didn't load (${e.message}); using the built-in one.")
                 }
             }
             loadFailed = false
             applyLevels(ctx, r)
             true
         } catch (e: Exception) {
-            RouterVpnService.log("Ad blocking couldn't start: ${e.javaClass.simpleName}: ${e.message}")
+            RoutingState.log("Ad blocking couldn't start: ${e.javaClass.simpleName}: ${e.message}")
             r.setBlocking(false)
             loadFailed = true
             false
@@ -422,20 +422,20 @@ object Blocking {
                 val newer = download(app)
                 p.edit { putLong(KEY_AUTO_OK, System.currentTimeMillis()) }
                 if (newer.isEmpty()) {
-                    RouterVpnService.log("Ad and tracker lists checked: HaGeZi's are already the newest.")
+                    RoutingState.log("Ad and tracker lists checked: HaGeZi's are already the newest.")
                 } else {
-                    if (r != null && r === RouterVpnService.router && !apply(app, r)) {
-                        RouterVpnService.notice(app.getString(R.string.notice_blocking_failed))
+                    if (r != null && r === RoutingState.router && !apply(app, r)) {
+                        RoutingState.notice(app.getString(R.string.notice_blocking_failed))
                     }
-                    RouterVpnService.notice(app.getString(R.string.notice_lists_downloaded, newer.lines().joinToString(", ")))
+                    RoutingState.notice(app.getString(R.string.notice_lists_downloaded, newer.lines().joinToString(", ")))
                 }
             } catch (e: Exception) {
-                RouterVpnService.log(
+                RoutingState.log(
                     "Ad and tracker lists not downloaded: ${e.javaClass.simpleName}: ${e.message}. The lists in use are unchanged."
                 )
             } finally {
                 downloading.set(false)
-                RouterVpnService.stateChanged()
+                RoutingState.stateChanged()
             }
         }, "list-download").apply { isDaemon = true }.start()
     }

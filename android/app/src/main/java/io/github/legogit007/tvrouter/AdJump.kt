@@ -141,7 +141,7 @@ class AdJumpService : NotificationListenerService() {
          * reaches around it are marked. A no-op while the finder is off.
          */
         private fun reportAdBreak(dur: Long) {
-            val r = RouterVpnService.router ?: return
+            val r = RoutingState.router ?: return
             try {
                 val uid = packageManager.getApplicationInfo(c.packageName, 0).uid
                 r.setAdSignal(uid.toLong(), dur + AdJump.AD_SIGNAL_EXTRA_MS)
@@ -159,7 +159,7 @@ class AdJumpService : NotificationListenerService() {
             if (dur != segment || st == null || st.actions == 0L) {
                 if (tries > 0) {
                     AdJump.jumped.incrementAndGet()
-                    RouterVpnService.log("Ad jump: skipped a ${segment / 1000} s YouTube ad.")
+                    RoutingState.log("Ad jump: skipped a ${segment / 1000} s YouTube ad.")
                 }
                 return
             }
@@ -168,11 +168,11 @@ class AdJumpService : NotificationListenerService() {
                 c.transportControls.play()
                 notAd = dur
                 AdJump.undone.incrementAndGet()
-                RouterVpnService.log("Ad jump: a ${dur / 1000} s video wasn't an ad; it plays from the start.")
+                RoutingState.log("Ad jump: a ${dur / 1000} s video wasn't an ad; it plays from the start.")
                 return
             }
             if (tries >= 3) {
-                RouterVpnService.log("Ad jump: YouTube didn't move past a ${dur / 1000} s segment.")
+                RoutingState.log("Ad jump: YouTube didn't move past a ${dur / 1000} s segment.")
                 return
             }
             tries++

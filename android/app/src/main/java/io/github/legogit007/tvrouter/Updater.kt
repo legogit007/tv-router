@@ -213,13 +213,13 @@ object Updater {
                 val newer = latest()
                 prefs(app).edit { putLong(KEY_OK, System.currentTimeMillis()) }
                 if (newer == null) {
-                    RouterVpnService.log("Update check: TV Router ${BuildConfig.VERSION_NAME} is the latest release.")
+                    RoutingState.log("Update check: TV Router ${BuildConfig.VERSION_NAME} is the latest release.")
                 } else {
-                    RouterVpnService.log("Update check: TV Router ${newer.version} is available.")
+                    RoutingState.log("Update check: TV Router ${newer.version} is available.")
                 }
                 set(Status(available = newer, upToDate = newer == null))
             } catch (e: Exception) {
-                RouterVpnService.log("Update check failed: ${e.javaClass.simpleName}: ${e.message}")
+                RoutingState.log("Update check failed: ${e.javaClass.simpleName}: ${e.message}")
                 set(Status(available = status.available, error = e.message ?: e.javaClass.simpleName))
             } finally {
                 busy.set(false)
@@ -252,12 +252,12 @@ object Updater {
                 set(status.copy(phase = Phase.VERIFYING, progress = -1))
                 verifyApk(app, release, apk)
                 set(status.copy(phase = Phase.INSTALLING))
-                RouterVpnService.log("Update ${release.version} downloaded and checked; installing.")
+                RoutingState.log("Update ${release.version} downloaded and checked; installing.")
                 commit(app, release, apk)
                 // The result arrives in UpdateReceiver. If the update goes
                 // ahead, Android closes TV Router.
             } catch (e: Exception) {
-                RouterVpnService.log("Update not installed: ${e.javaClass.simpleName}: ${e.message}")
+                RoutingState.log("Update not installed: ${e.javaClass.simpleName}: ${e.message}")
                 set(status.copy(phase = Phase.IDLE, progress = -1, error = e.message ?: e.javaClass.simpleName, installFailed = true))
                 failed = true
             } finally {
@@ -521,7 +521,7 @@ object Updater {
     /** UpdateReceiver: Android needs the user to confirm. Main thread. */
     internal fun needsConfirm(intent: Intent) {
         confirm = intent
-        RouterVpnService.log("Android asks you to confirm the update.")
+        RoutingState.log("Android asks you to confirm the update.")
         notifyListeners()
     }
 
@@ -571,7 +571,7 @@ object Updater {
         session = -1
         confirmShown = false
         confirm = null
-        RouterVpnService.log(if (ok) "Update installed." else "Update not installed: $message")
+        RoutingState.log(if (ok) "Update installed." else "Update not installed: $message")
         set(status.copy(phase = Phase.IDLE, progress = -1, error = if (ok) null else message, installFailed = !ok))
         busy.set(false)
     }

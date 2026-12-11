@@ -125,7 +125,7 @@ object Backup {
             // While routing runs, apply what's stored now: the blocking switch
             // and lists, then the VPN, which the service rebuilds without a
             // gap with the stored apps, countries, keys and levels.
-            RouterVpnService.router?.let { Blocking.apply(ctx, it) }
+            RoutingState.router?.let { Blocking.apply(ctx, it) }
             RouterVpnService.restartIfRunning(ctx, "Restored a backup")
         }
     }
