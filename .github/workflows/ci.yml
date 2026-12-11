@@ -95,9 +95,9 @@ jobs:
           gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \
             -o ../android/app/libs/golib.aar ./wgprobe ./tvroute ./phonesend
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: Unit tests, lint and release build
+      - name: Unit tests, screenshot tests, lint and release build
         working-directory: android
-        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintRelease assembleRelease
 
   kotlin-style:
     name: Kotlin style

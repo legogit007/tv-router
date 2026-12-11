@@ -1,0 +1,205 @@
+package io.github.legogit007.tvrouter.ui
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.tooling.preview.Preview
+import com.android.tools.screenshot.PreviewTest
+import io.github.legogit007.tvrouter.PhoneImport
+
+/*
+ * Previews of every pane, and the screenshot tests that render them
+ * (developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites).
+ * Android Studio shows them while you edit; `./gradlew testDebugScreenshotTestDefaultTestSuite`
+ * fails when one no longer matches its reference image in src/screenshotTestDefaultDebug/reference.
+ *
+ * Each preview feeds the screen made-up state, the way the app's own state
+ * reaches it: the screen only draws what it's given (UiState.kt), so no
+ * ViewModel, VPN or network is needed (Compose previews guide: previews can't
+ * build a ViewModel; pass the screen its state instead).
+ */
+
+/**
+ * A 1080p TV. Android gives 1080p TVs xhdpi density (Compose for TV layouts
+ * guide, developer.android.com/training/tv/playback/compose/layouts), 320 dpi,
+ * so the screen is 960 x 540 dp: the size TV layouts are designed for (TV
+ * design guide, Layouts: "design at MDPI resolution at 960px * 540px").
+ * Devices.TV_1080p would be 1920 x 1080 dp, twice the size a real TV gives.
+ */
+@Preview(name = "TV 1080p", device = "spec:width=1920px,height=1080px,dpi=320", showBackground = true, backgroundColor = 0xFF101415)
+annotation class TvPreview
+
+@PreviewTest
+@TvPreview
+@Composable
+fun FirstRun() = Screen(UiState(loaded = true))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun RoutingOn() = Screen(running(), start = Dest.Routing)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun AppDetail() = Screen(running(), start = Dest.App("com.example.news"))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun AddAnApp() = Screen(running(), start = Dest.Add)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun Countries() = Screen(running(), start = Dest.Countries)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun PrivacyCheck() = Screen(running(), start = Dest.Privacy)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun Permissions() = Screen(running(), start = Dest.Permissions)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun UpdateAvailable() = Screen(running(), start = Dest.Updates)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun Diagnostics() = Screen(running(), start = Dest.Diagnostics)
+
+@PreviewTest
+@TvPreview
+@Composable
+fun Notice() = Screen(running().copy(notice = "Couldn't reach the update server. Check the TV's connection and try again."))
+
+@PreviewTest
+@TvPreview
+@Composable
+fun SendFromPhone() {
+    val url = "http://192.168.1.20:34455"
+    val qr = remember { PhoneImport.qrBitmap(url, 520) }
+    // Ten minutes, as the app gives a phone, plus half a second so the
+    // countdown still reads 10:00 when the render starts a few ms later.
+    val phone = PhoneUi(url = url, qr = qr, expiresAtMillis = System.currentTimeMillis() + 600_500)
+    Screen(running().copy(phone = phone))
+}
+
+@PreviewTest
+@TvPreview
+@Composable
+fun ProxycheckKey() = Screen(running().copy(editingKey = true))
+
+@Composable
+private fun Screen(state: UiState, start: Dest? = null) = TvRouterTheme {
+    RouterScreenContent(state, { sampleStats }, { sampleLog }, NoActions, start)
+}
+
+@Composable
+private fun running(): UiState {
+    val icon = remember { Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF34656F.toInt()) } }
+    return UiState(
+        loaded = true,
+        routingOn = true,
+        phase = RoutingPhase.ON,
+        vpnAllowed = true,
+        countries = listOf("NZ", "GB"),
+        spares = mapOf("NZ" to 1),
+        apps = listOf(
+            UiApp("com.example.news", "News Player", icon, country = "GB", blocked = false),
+            UiApp("com.example.sport", "Sport Live", icon, country = "NZ", blocked = false, blockLevel = 2),
+            UiApp("com.example.music", "Music", icon, country = null, blocked = false, filteredHome = true)
+        ),
+        candidates = listOf(UiApp("com.example.films", "Films", icon, country = null, blocked = false)),
+        speedResults = mapOf("GB" to "48 Mbit/s down, 12 Mbit/s up"),
+        privacy = PrivacyUi(
+            locationOn = false,
+            timeZone = "Australia/Melbourne",
+            tzRegion = "AU",
+            deviceLanguage = "English (Australia)",
+            apps = listOf(
+                AppPrivacy(
+                    "com.example.news",
+                    "News Player",
+                    "GB",
+                    location = false,
+                    nearby = false,
+                    suggestedLanguage = "English (United Kingdom)"
+                )
+            )
+        ),
+        permissions = listOf(
+            UiPermission("android.permission.POST_NOTIFICATIONS", granted = true, asksUser = true, onThisAndroid = true),
+            UiPermission("android.permission.INTERNET", granted = true, asksUser = false, onThisAndroid = true)
+        ),
+        update = UpdateUi(
+            supported = true,
+            current = "0.20.0",
+            available = "0.21.0",
+            sizeBytes = 70_204_820,
+            notes = "Faster start-up.",
+            canInstall = true
+        )
+    )
+}
+
+private val sampleStats = LiveStats(
+    tunnels = mapOf("NZ" to 12L, "GB" to 30L),
+    appSpeeds = mapOf("com.example.news" to Speed(4_200_000, 120_000, 52_000_000, 1_400_000)),
+    countrySpeeds = mapOf("GB" to Speed(4_200_000, 120_000, 52_000_000, 1_400_000), "NZ" to Speed(1_900_000, 40_000, 9_000_000, 300_000)),
+    blockedByPkg = mapOf("com.example.news" to 37L, "com.example.sport" to 12L),
+    recentBlocked = mapOf("com.example.news" to listOf(BlockedSite("ads.example.net", 21), BlockedSite("metrics.example.com", 16))),
+    adJumped = 4,
+    dnsLookups = 812,
+    dotRefused = 3,
+    dropped = 0
+)
+
+private val sampleLog = listOf("Routing on: 2 countries, 3 apps.", "GB: handshake 30 s ago.")
+
+private object NoActions : UiActions {
+    override fun toggleRouting() = Unit
+    override fun setCountry(pkg: String, country: String?) = Unit
+    override fun addApp(pkg: String) = Unit
+    override fun removeApp(pkg: String) = Unit
+    override fun toggleShowAllApps() = Unit
+    override fun toggleBlocking() = Unit
+    override fun setBlockLevel(pkg: String, level: Int) = Unit
+    override fun togglePause(pkg: String) = Unit
+    override fun setAllowed(name: String, allow: Boolean) = Unit
+    override fun toggleAdJump() = Unit
+    override fun openNotificationAccess() = Unit
+    override fun toggleFinder() = Unit
+    override fun toggleAutoLists() = Unit
+    override fun toggleLocalDevices() = Unit
+    override fun routingStatus() = Unit
+    override fun checkExitIps() = Unit
+    override fun toggleLocationCheck() = Unit
+    override fun checkLocations() = Unit
+    override fun editProxycheckKey(open: Boolean) = Unit
+    override fun saveProxycheckKey(key: String) = Unit
+    override fun clearLog() = Unit
+    override fun startPhoneImport() = Unit
+    override fun startPhoneBackup() = Unit
+    override fun stopPhoneImport() = Unit
+    override fun answerBackup(allow: Boolean) = Unit
+    override fun answerRestore(restore: Boolean) = Unit
+    override fun answerPhoneImport(import: Boolean, asSpare: Boolean) = Unit
+    override fun dismissNotice() = Unit
+    override fun openLocationSettings() = Unit
+    override fun openDateSettings() = Unit
+    override fun openAppSettings(pkg: String) = Unit
+    override fun openAppLanguage(pkg: String) = Unit
+    override fun setStrict(on: Boolean) = Unit
+    override fun testSpeed() = Unit
+    override fun checkForUpdates() = Unit
+    override fun installUpdate() = Unit
+    override fun toggleDailyUpdates() = Unit
+    override fun allowInstalls() = Unit
+}
