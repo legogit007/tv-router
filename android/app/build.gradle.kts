@@ -90,6 +90,12 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // The screen's state holder (RouterViewModel) and lifecycle-aware state
+    // collection (collectAsStateWithLifecycle), as the architecture
+    // recommendations ask (developer.android.com/topic/architecture/recommendations).
+    // 2.11.1: newest stable on Google Maven (2026-12-11).
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.tv:tv-material:1.1.0")
     implementation("androidx.compose.ui:ui-tooling-preview")
 

@@ -7,6 +7,12 @@ how things work.
 
 ## [Unreleased]
 
+### Changed
+- The main screen's state now lives in a ViewModel instead of the screen
+  itself, so a speed test, location check or the log carry on if Android
+  recreates the screen (for example after you change the TV's language). No
+  change to what you see or how routing works.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added

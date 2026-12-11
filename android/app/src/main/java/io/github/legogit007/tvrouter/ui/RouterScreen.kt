@@ -114,7 +114,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Everything the screen shows. Built by MainActivity; no logic in here. */
+/** Everything the screen shows. Built by RouterViewModel; no logic in here. */
 data class UiApp(
     val pkg: String,
     val label: String,
@@ -2781,7 +2781,7 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
 
         p.granted -> null
 
-        // Requested only when you open Send from phone (MainActivity.startPhoneImport).
+        // Requested only when you open Send from phone (MainActivity.startPhone).
         p.name == "android.permission.ACCESS_LOCAL_NETWORK" -> stringResource(R.string.perm_local_network_ask)
 
         // Asked once (MainActivity.askNotificationsOnce).
