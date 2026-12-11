@@ -5,12 +5,12 @@
 #     Co-authored-by line for every commit author other than the person
 #     merging, so the tool would be listed as a co-author on main);
 #   - a co-author or session trailer, or a session link, in a commit message
-#     (squash merges here copy every commit message into the main commit);
-#   - a tool footer, session link or "Requested by" line in the description.
+#     (squash merges here copy every commit message into the main commit).
+#
+# The pull request description is not checked: squash merges here build the
+# main commit from the commit messages, not the description.
 #
 #   scripts/check-attribution.sh BASE_SHA HEAD_SHA
-#
-# The description is read from PR_BODY in the environment (may be empty).
 set -euo pipefail
 
 base="${1:?usage: check-attribution.sh BASE_SHA HEAD_SHA}"
@@ -18,7 +18,6 @@ head="${2:?usage: check-attribution.sh BASE_SHA HEAD_SHA}"
 
 tool_address='@anthropic\.com>?$'
 commit_message='^(co-authored-by:.*@anthropic\.com|claude-session:)|claude\.ai/code'
-description='claude\.ai/code|generated (by|with) \[?claude|^_?requested by '
 
 # Stop on a commit this clone does not have, instead of checking nothing.
 for rev in "$base" "$head"; do
@@ -53,14 +52,7 @@ while IFS= read -r sha; do
   fi
 done <<<"$(git rev-list "$head" "^$base")"
 
-lines="$(printf '%s\n' "${PR_BODY:-}" | tr -d '\r' | grep -iE "$description" || true)"
-if [[ -n "$lines" ]]; then
-  echo "::error::The pull request description has AI tool attribution. Edit it to remove these lines:"
-  show "$lines"
-  failed=1
-fi
-
 if [[ "$failed" -eq 0 ]]; then
-  echo "No AI tool attribution in commits $base..$head or in the description."
+  echo "No AI tool attribution in commits $base..$head."
 fi
 exit "$failed"

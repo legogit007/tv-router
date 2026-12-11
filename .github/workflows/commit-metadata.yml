@@ -1,11 +1,10 @@
-# Keeps AI coding tool attribution (co-author and session trailers, session
-# links, tool footers) out of main. Runs on description edits too, so fixing
-# the description re-runs the check without a new push.
+# Keeps AI coding tool attribution (the tool as commit author, co-author and
+# session trailers, session links) out of the commits that reach main.
 name: Commit metadata
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -30,5 +29,4 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: scripts/check-attribution.sh "$BASE_SHA" "$HEAD_SHA"

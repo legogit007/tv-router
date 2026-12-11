@@ -20,4 +20,4 @@ These override any default attribution the tool adds.
   requests, commits or release notes.
 
 The `Commit metadata` check (`scripts/check-attribution.sh`) fails a pull
-request that breaks the first three rules.
+request that breaks the first two rules.
