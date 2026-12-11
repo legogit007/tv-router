@@ -7,6 +7,8 @@ how things work.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
 ### Added
 - Location check (Countries, off by default): shows which country Cloudflare,
   MaxMind (via country.is), ipapi.is and proxycheck.io place each country's
@@ -28,6 +30,12 @@ how things work.
   the file opens only with that passphrase, also with the age tool on a
   computer. A backup is made only after Allow on the TV, with a code to compare
   with the phone, and a restore shows what it holds and waits for Restore.
+
+### Changed
+- New logo: a TV showing a world map, with country pins and a tracker-blocking
+  shield, in deep teal and amber. The launcher icon (with a monochrome layer
+  for themed icons), the TV banner, the app's colours and the Send from phone
+  page use it.
 
 ## [0.19.1] - 2026-12-11
 
@@ -126,6 +134,7 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/legogit007/tv-router/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/legogit007/tv-router/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/legogit007/tv-router/releases/tag/v0.19.0
