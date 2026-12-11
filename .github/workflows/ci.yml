@@ -98,7 +98,9 @@ jobs:
       - name: Unit tests, screenshot tests, lint and release build
         working-directory: android
         # gradle-ci.sh runs Gradle again if Maven Central refused a download.
-        run: ../scripts/gradle-ci.sh --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintRelease assembleRelease
+        # lintDebug as well as lintRelease: unit tests exist only for the debug
+        # build, so lintRelease never sees the test sources.
+        run: ../scripts/gradle-ci.sh --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintDebug lintRelease assembleRelease
 
   kotlin-style:
     name: Kotlin style

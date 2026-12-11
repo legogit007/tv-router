@@ -60,7 +60,7 @@ rm -rf /tmp/tvrouter-build && mkdir -p /tmp/tvrouter-build && cp -R golib /tmp/t
 ## 3. Build the app
 
 ```bash
-cd android && ./gradlew assembleRelease lintRelease testDebugUnitTest testDebugScreenshotTestDefaultTestSuite
+cd android && ./gradlew assembleRelease lintDebug lintRelease testDebugUnitTest testDebugScreenshotTestDefaultTestSuite
 ```
 
 The last task renders every screen preview (`app/src/screenshotTest`) and
