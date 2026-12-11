@@ -76,7 +76,8 @@ android {
     // on the JVM with Android's layout renderer, no TV or emulator needed.
     // Setup per developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites
     // (AGP 9.5.0-alpha03 or later; experimental). The engine and its validation
-    // API share one catalog version. Record: ./gradlew updateDebugScreenshotTestDefaultTestSuite;
+    // API share one catalog version. Record on Linux, as CI checks there (the
+    // Screenshot references workflow): ./gradlew updateDebugScreenshotTestDefaultTestSuite;
     // check: ./gradlew testDebugScreenshotTestDefaultTestSuite (docs/building.md).
     testOptions {
         screenshotTests.create("screenshotTest") {

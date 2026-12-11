@@ -67,12 +67,23 @@ The last task renders every screen preview (`app/src/screenshotTest`) and
 compares it with its reference image in `app/src/screenshotTestDefaultDebug/reference`,
 on the JVM with no TV or emulator
 ([Compose Preview Screenshot Testing with test suites](https://developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites),
-experimental). When you change how a screen looks on purpose, record new
-references and check the new images before committing them:
+experimental). The references are rendered on Linux, as in CI: images rendered
+on macOS differ by about 1%, which fails the check. So the check passes locally
+only on Linux.
+
+When you change how a screen looks on purpose, push your branch and record new
+references with the [Screenshot references workflow](../.github/workflows/screenshot-references.yml)
+(Actions tab, Run workflow, pick your branch), which renders them on Linux and
+checks them:
 
 ```bash
-cd android && ./gradlew updateDebugScreenshotTestDefaultTestSuite
+gh workflow run screenshot-references.yml --ref "$(git branch --show-current)"
 ```
+
+Its run summary shows the command that replaces the references with the new
+images (`gh run download <run id> -n screenshot-references`). Look at every
+changed image before committing it. On Linux you can also record them locally
+with `cd android && ./gradlew updateDebugScreenshotTestDefaultTestSuite`.
 
 Gradle checks every downloaded dependency against
 `android/gradle/verification-metadata.xml` and the Gradle download against
@@ -84,6 +95,9 @@ review the diff:
 ```bash
 cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest updateDebugScreenshotTestDefaultTestSuite
 ```
+
+On macOS that also rewrites the screenshot references; put them back with
+`git checkout -- android/app/src/screenshotTestDefaultDebug/reference`.
 
 Gradle records only what it reads on your machine. To start the file over
 (Gradle's "Cleaning up the verification file"), regenerate with an empty

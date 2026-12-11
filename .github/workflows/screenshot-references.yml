@@ -1,0 +1,87 @@
+# Records the Compose screenshot-test reference images on Linux, the system
+# the CI check runs on, and returns them as an artifact. Images rendered on
+# macOS differ from Linux renders by about 1%, enough to fail the check, and a
+# whole-image tolerance large enough to hide that would also hide real changes.
+#
+# Start it on your branch from the Actions tab (Run workflow) or with
+#   gh workflow run screenshot-references.yml --ref <branch>
+# then copy the images in as docs/building.md shows.
+#
+# It only reads the repository: the images come back as an artifact rather
+# than a commit, because a commit pushed with GITHUB_TOKEN would not start CI
+# on the pull request and would need write access.
+name: Screenshot references
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    name: Record references
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 28.2.13676358
+      REFERENCE_DIR: android/app/src/screenshotTestDefaultDebug/reference
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - name: Build golib.aar (gomobile)
+        working-directory: golib
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          go install tool
+          gomobile init
+          mkdir -p ../android/app/libs
+          gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \
+            -o ../android/app/libs/golib.aar ./wgprobe ./tvroute ./phonesend
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # The old images are removed first, so the artifact holds exactly the
+      # current previews and a deleted preview's image doesn't linger.
+      - name: Record the reference images
+        run: |
+          rm -rf "$REFERENCE_DIR"
+          cd android
+          ../scripts/gradle-ci.sh --no-daemon updateDebugScreenshotTestDefaultTestSuite
+      # Proves the new images pass the same check CI runs.
+      - name: Check them
+        working-directory: android
+        run: ../scripts/gradle-ci.sh --no-daemon testDebugScreenshotTestDefaultTestSuite
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshot-references
+          path: ${{ env.REFERENCE_DIR }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: How to use them
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          {
+            echo "From the repository root, on the branch this ran on:"
+            echo '```bash'
+            echo "rm -rf $REFERENCE_DIR && gh run download $RUN_ID -n screenshot-references -D $REFERENCE_DIR"
+            echo '```'
+            echo 'Check the changed images with `git status` and an image viewer before committing them.'
+          } >> "$GITHUB_STEP_SUMMARY"
