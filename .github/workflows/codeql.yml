@@ -87,8 +87,10 @@ jobs:
         name: Build the app for CodeQL
         working-directory: android
         # --no-build-cache and --rerun-tasks: CodeQL sees only the Kotlin that
-        # is actually compiled during this step.
-        run: ./gradlew --no-daemon --no-build-cache --rerun-tasks :app:compileReleaseKotlin
+        # is actually compiled during this step. gradle-ci.sh runs Gradle again
+        # if Maven Central refused a download (HTTP 429), the cause of the
+        # failed runs on 11/12/2026.
+        run: ../scripts/gradle-ci.sh --no-daemon --no-build-cache --rerun-tasks :app:compileReleaseKotlin
 
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
