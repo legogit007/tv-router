@@ -7,6 +7,8 @@ how things work.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-11
+
 ### Security
 - A routed app could occasionally have its DNS lookups (or a new connection)
   follow another app's route, out the normal connection or another country,
@@ -26,6 +28,9 @@ how things work.
   crash); PRIVACY.md lists the notification and app-list permissions and drops
   one the app never asked for; the Send from phone threat model no longer
   overstates the page's key check.
+- D-pad focus lands only on things you can act on: explanations, intros and
+  hints no longer take focus (they do again while TalkBack is on, so they're
+  read out), and each pane opens on its most useful control.
 
 ## [0.19.0] - 2026-12-06
 
@@ -99,5 +104,6 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/legogit007/tv-router/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/legogit007/tv-router/releases/tag/v0.19.0
