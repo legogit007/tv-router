@@ -59,6 +59,8 @@ class UpdateLogicTest {
             "https://github.com.evil.example/x",
             "https://evilgithub.com/x",
             "https://githubusercontent.com.evil.example/x",
+            // A made-up login in the URL, which allowedUrl must refuse; not a real credential.
+            //noinspection AuthLeak
             "https://user:pw@github.com/x",
             "https://github.com:8443/x",
             "file:///data/x.apk",

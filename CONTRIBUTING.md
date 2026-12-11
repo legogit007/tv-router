@@ -39,7 +39,7 @@ cd golib && go test -race ./... && go vet ./... && golangci-lint run
 npm ci && npm run check
 
 # Android app: unit tests and lint (needs android/app/libs/golib.aar, see docs/building.md)
-cd android && ./gradlew testDebugUnitTest lintRelease
+cd android && ./gradlew testDebugUnitTest lintDebug lintRelease
 # Kotlin style (rules in android/.editorconfig)
 ktlint "android/app/src/**/*.kt"
 
