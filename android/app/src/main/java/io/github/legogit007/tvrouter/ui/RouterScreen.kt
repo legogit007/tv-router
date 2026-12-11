@@ -2,6 +2,7 @@ package io.github.legogit007.tvrouter.ui
 
 import android.graphics.Bitmap
 import android.text.format.DateUtils
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -89,6 +91,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -367,6 +370,40 @@ private val countryNames = java.util.concurrent.ConcurrentHashMap<Pair<Locale, S
  */
 @Composable
 fun RouterScreen(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {
+    CompositionLocalProvider(LocalScreenReader provides rememberScreenReaderOn()) {
+        RouterScreenContent(state, stats, log, actions)
+    }
+}
+
+/**
+ * TalkBack (or another screen reader) is on. On Google TV, TalkBack moves
+ * with D-pad focus, so text that never takes focus is never read (checked on
+ * the Google TV Streamer: with TalkBack on, Up from Get started's first step
+ * didn't reach the intro). Android's TalkBack checklist for TV asks "is all
+ * the text that appears on screen announced?", so while a screen reader is
+ * on, explanations take focus again ([PaneText]). TalkBack turns on touch
+ * exploration; an accessibility service that doesn't read the screen (such
+ * as a launcher's Home button helper) doesn't.
+ */
+@Composable
+private fun rememberScreenReaderOn(): Boolean {
+    val context = LocalContext.current
+    val am = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember { mutableStateOf(am?.isTouchExplorationEnabled == true) }
+    DisposableEffect(am) {
+        if (am == null) return@DisposableEffect onDispose {}
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        am.addTouchExplorationStateChangeListener(listener)
+        on = am.isTouchExplorationEnabled
+        onDispose { am.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
+}
+
+private val LocalScreenReader = compositionLocalOf { false }
+
+@Composable
+private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {
     var selected by remember { mutableStateOf<Dest>(Dest.Routing) }
 
     /**
@@ -1568,11 +1605,10 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
             Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 // The question's details: read, not pressed.
                 ScrollingText(Modifier.weight(1f, fill = false)) {
-                    Text(
+                    PaneText(
                         stringResource(R.string.phone_confirm_title, countryName(pending.country), pending.country),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = RowText, vertical = 6.dp)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     PaneText(stringResource(R.string.phone_confirm_from, pending.fromIp))
                     PaneText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", ")))
@@ -1646,11 +1682,10 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     PhoneStep(stringResource(R.string.phone_step1_title))
                     PaneText(stringResource(R.string.phone_step1))
                     // The address to type: full contrast, monospace.
-                    Text(
+                    PaneText(
                         phone.url,
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = RowText, vertical = 6.dp)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     PhoneStep(stringResource(R.string.phone_step2_title))
                     PaneText(stringResource(R.string.phone_step2))
@@ -1691,12 +1726,9 @@ private fun TimeLeft(expiresAtMillis: Long) {
 /** A numbered step heading on the phone screen, in the primary colour. */
 @Composable
 private fun PhoneStep(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = RowText, end = RowText, top = 14.dp, bottom = 6.dp)
-    )
+    Box(Modifier.padding(top = 8.dp)) {
+        PaneText(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    }
 }
 
 /**
@@ -1953,7 +1985,7 @@ private fun Readable(modifier: Modifier = Modifier, reference: Boolean = false, 
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {}
             .onFocusChanged { focused = it.isFocused }
-            .focusable(enabled = !reference || overflows())
+            .focusable(enabled = !reference || overflows() || LocalScreenReader.current)
             .clip(RoundedCornerShape(8.dp))
             .background(if (focused) cs.inverseSurface else Color.Transparent)
             .padding(horizontal = RowText, vertical = 6.dp)
@@ -1973,11 +2005,16 @@ private fun Readable(modifier: Modifier = Modifier, reference: Boolean = false, 
  * doesn't move anything on screen.
  */
 @Composable
-private fun PaneText(text: String) {
+private fun PaneText(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium, color: Color = Color.Unspecified) {
+    // With a screen reader on, the text takes focus as it used to, so it's read.
+    if (LocalScreenReader.current) {
+        Readable { Text(text, style = style) }
+        return
+    }
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = style,
+        color = color.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },
         modifier = Modifier.fillMaxWidth().padding(horizontal = RowText, vertical = 6.dp)
     )
 }
@@ -1989,6 +2026,8 @@ private fun PaneText(text: String) {
  * focus stop whose Up/Down scroll it a third of its height at a time, and
  * Up/Down at either end move focus on as usual (Navigation on TV: the D-pad
  * must "scroll the whole list"). A focus outline marks it while focused.
+ * With a screen reader on, each line inside takes focus instead ([PaneText])
+ * and the column scrolls to the focused line, so it isn't a stop itself.
  */
 @Composable
 private fun ScrollingText(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -1997,6 +2036,7 @@ private fun ScrollingText(modifier: Modifier = Modifier, content: @Composable Co
     var focused by remember { mutableStateOf(false) }
     var height by remember { mutableIntStateOf(0) }
     val cs = MaterialTheme.colorScheme
+    val screenReader = LocalScreenReader.current
     Column(
         modifier
             .fillMaxWidth()
@@ -2019,7 +2059,7 @@ private fun ScrollingText(modifier: Modifier = Modifier, content: @Composable Co
                     else -> false
                 }
             }
-            .focusable(enabled = scroll.maxValue > 0)
+            .focusable(enabled = scroll.maxValue > 0 && !screenReader)
             .border(2.dp, if (focused) cs.border else Color.Transparent, RoundedCornerShape(12.dp))
             .verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(4.dp)
