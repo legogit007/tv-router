@@ -29,8 +29,9 @@ if [ -n "${JAVA_HOME:-}" ]; then
 fi
 # gomobile compiles its Java classes with the javac on PATH, and other javac
 # releases write different class files.
-javac -version 2>&1 | grep -q '^javac 21\.' ||
-  die "Needs javac 21 on PATH or in JAVA_HOME (found: $(javac -version 2>&1))"
+javac_version=$(javac -version 2>&1) || die "javac not found on PATH or in JAVA_HOME"
+[[ $javac_version == "javac 21."* ]] ||
+  die "Needs javac 21 on PATH or in JAVA_HOME (found: $javac_version)"
 
 # gomobile builds in a module it generates, without go.mod's toolchain line,
 # so whatever go is installed would compile the library. Use exactly the
