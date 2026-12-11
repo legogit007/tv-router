@@ -17,11 +17,14 @@
     <issue id="NewerVersionAvailable" severity="informational" />
     <issue id="AndroidGradlePluginVersion" severity="informational" />
     <!-- Off by default. It matters for libraries and apps near the 64K method
-         limit; this is an app far below it. Widening private members to avoid
-         an accessor would trade encapsulation for nothing measurable. -->
+         limit; the release build has about 19,000 method references. Many
+         Kotlin features need these accessors, and R8 removes them from the
+         release build, so widening private members would buy nothing. -->
     <issue id="SyntheticAccessor" severity="ignore" />
-    <!-- Off by default. Strings with the same English text but different
-         jobs ("Off" for routing, a single app, location checks) keep separate
-         keys, so a translation can word each one for its context. -->
+    <!-- Off by default, and meant for auditing app size: it can't tell
+         strings that merely share English text from the same string. These
+         have different jobs ("Off" for routing, a single app, location
+         checks; "Done" as a label and as a screen-reader description), so
+         each keeps its own key and its own context for translators. -->
     <issue id="DuplicateStrings" severity="ignore" />
 </lint>
