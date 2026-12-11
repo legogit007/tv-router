@@ -95,6 +95,29 @@ Google Maven by hand.
 `./gradlew assembleDebug -Pe2e` builds a debug copy with its own application
 id (`….e2e`), so it installs next to a release build for testing.
 
+### Baseline Profile
+
+The release app ships a Baseline Profile
+(`app/src/release/generated/baselineProfiles`): the code TV Router runs at
+start-up and while you move through the panes, which Android compiles ahead of
+time when the app is installed
+([Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/overview)).
+Regenerate it on the TV after a change to start-up or the main screen, and
+measure start-up with and without it. Both run on the TV connected over adb
+(Android 13 or later needs no root) and install a separate test copy, so
+always pass `-Pe2e`; the `baselineprofile` module refuses to run on a device
+without it.
+
+```bash
+cd android
+./gradlew -Pe2e :app:generateReleaseBaselineProfile
+./gradlew -Pe2e :baselineprofile:connectedBenchmarkReleaseAndroidTest
+adb uninstall io.github.legogit007.tvrouter.e2e
+```
+
+The benchmark reports cold start-up time (`timeToInitialDisplayMs`) with no
+ahead-of-time compilation and with the profile, 10 runs each.
+
 ### Release checks
 
 - Lint reports no errors.

@@ -45,5 +45,9 @@ buildscript {
 
 plugins {
     id("com.android.application") version "9.5.3" apply false
+    id("com.android.test") version "9.5.3" apply false
+    // Baseline Profile Gradle plugin, same release as Macrobenchmark: 1.5.0,
+    // the newest stable (androidx benchmark releases page, 2026-09-09).
+    id("androidx.baselineprofile") version "1.5.0" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 }
