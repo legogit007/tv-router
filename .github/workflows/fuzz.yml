@@ -1,0 +1,66 @@
+# Go native fuzzing (https://go.dev/doc/security/fuzz/) of every parser and
+# handler that reads untrusted input: WireGuard configs, DNS, TLS and QUIC
+# names, blocklists, list bundles, the Send from phone upload and the router's
+# packet paths. `go test` in CI only replays each target's seed corpus; this
+# workflow runs the fuzzing engine on new inputs, every week and on demand.
+# A crash fails the job, and the failing input is kept as an artifact so it
+# can be added to testdata/fuzz as a regression test.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: ./filter, target: FuzzParseList }
+          - { package: ./filter, target: FuzzDNS }
+          - { package: ./filter, target: FuzzTLS }
+          - { package: ./filter, target: FuzzQUIC }
+          - { package: ./internal/wgconf, target: FuzzParse }
+          - { package: ./internal/listbundle, target: FuzzInstall }
+          - { package: ./phonesend, target: FuzzReadForm }
+          - { package: ./phonesend, target: FuzzUnseal }
+          - { package: ./tvroute, target: FuzzParseAndRewrite }
+          - { package: ./tvroute, target: FuzzDirectExit }
+          - { package: ./tvroute, target: FuzzTCPStreams }
+          - { package: ./tvroute, target: FuzzLabRouter }
+    defaults:
+      run:
+        working-directory: golib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      # -fuzz must match exactly one target in the package, hence ^name$.
+      - name: Fuzz for 5 minutes
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+        run: go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=5m "$PACKAGE"
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failure-${{ matrix.target }}
+          path: golib/**/testdata/fuzz/${{ matrix.target }}/
+          retention-days: 30
