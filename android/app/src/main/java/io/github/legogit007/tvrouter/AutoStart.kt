@@ -115,10 +115,15 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** Periodic check: restarts routing if the process was killed. */
+/**
+ * Periodic check: restarts routing if the process was killed. Also runs the
+ * daily update check when you turned it on and one is due (Updater.kt); it
+ * starts its own thread.
+ */
 class WatchdogJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         AutoStart.tryStart(this, "Watchdog")
+        Updater.checkIfDue(this)
         return false // work finished synchronously
     }
     override fun onStopJob(params: JobParameters?) = false

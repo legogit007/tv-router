@@ -23,6 +23,11 @@
          foreground service (developer.android.com/develop/ui/views/notifications/
          notification-permission); asked once, see MainActivity.askNotificationsOnce. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- In-app updates (Updater.kt): install a newer release of TV Router
+         itself through PackageInstaller. The user allows it once in Settings
+         ("Install unknown apps"); PackageManager.canRequestPackageInstalls
+         says whether they have. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ package visibility: see only apps that appear on the TV
          launcher, which is all the app picker needs, instead of
@@ -139,6 +144,13 @@
             android:name=".GuardService"
             android:exported="false"
             android:process=":guard" />
+
+        <!-- Result of an in-app update's install session (Updater.kt).
+             Not exported: Android delivers it through TV Router's own
+             PendingIntent, and no other app can send to it. -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <service
             android:name=".WatchdogJob"

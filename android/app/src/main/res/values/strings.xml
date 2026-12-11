@@ -343,4 +343,30 @@
     <string name="topic_vpn_address">What services see</string>
     <string name="topic_not_covered">What routing doesn\'t cover</string>
     <string name="topic_accounts">Your accounts</string>
+    <!-- Updates (Updater.kt) -->
+    <string name="updates">Updates</string>
+    <string name="updates_about">TV Router can check this project\'s GitHub releases for a newer version, then download it, check it\'s signed with TV Router\'s release key and install it.</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_available_short">Version %1$s available</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_check_info">Asks GitHub (api.github.com) for the latest release, over your normal connection. GitHub sees your TV\'s address. Nothing is downloaded until you choose Install.</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">%1$s is the latest version</string>
+    <string name="update_failed">Didn\'t work: %1$s</string>
+    <string name="update_install">Install version %1$s</string>
+    <string name="update_install_hint">Downloads %1$s from GitHub, checks it, then installs it</string>
+    <string name="update_install_info">Before installing, TV Router checks the download\'s SHA-256 against the release and that it\'s signed with TV Router\'s release key. TV Router closes while Android replaces it, and routing stops for a few seconds, then starts again by itself. Open TV Router again afterwards.</string>
+    <string name="update_allow">Allow installs to get version %1$s</string>
+    <string name="update_allow_steps">Opens Settings: turn on TV Router under Install unknown apps, then come back</string>
+    <string name="update_allow_info">Android lets an app install updates only if you allow it, once. If Settings doesn\'t open, run this from a computer: %1$s</string>
+    <string name="update_allow_cmd" translatable="false">adb shell appops set io.github.legogit007.tvrouter REQUEST_INSTALL_PACKAGES allow</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_verifying">Checking the download…</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_daily">Check daily</string>
+    <string name="update_daily_info">Off by default. While on, TV Router asks GitHub for the latest release at most once a day, when you open it or while routing is on. It never installs anything without you choosing Install.</string>
+    <string name="update_whats_new">What\'s new in %1$s</string>
+    <string name="update_unsupported">This copy of TV Router (%1$s) isn\'t an official release, so it can\'t update itself.</string>
+    <string name="update_unsupported_hint">Only the official release, signed with TV Router\'s release key, can install a newer release over itself. A build you signed yourself updates the way you installed it.</string>
+    <string name="notice_update_confirm_failed">Android\'s install confirmation couldn\'t be opened. Try Install again.</string>
 </resources>

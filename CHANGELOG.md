@@ -7,6 +7,15 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- Updates: TV Router checks this project's GitHub releases and installs a newer
+  release itself, with the remote. It downloads the APK itself (not with
+  Android's download manager, which can hang on Google TV) and installs it only
+  if the release is published and immutable, its SHA-256 matches GitHub's and
+  the release's `SHA256SUMS`, and it's signed with the release certificate.
+  Android asks once to let TV Router install apps. "Check daily" is off by
+  default; PRIVACY.md lists the requests.
+
 ## [0.19.1] - 2026-12-11
 
 ### Security

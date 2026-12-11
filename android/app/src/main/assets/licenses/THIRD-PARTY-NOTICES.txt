@@ -18,7 +18,8 @@ Kotlin standard library, kotlinx.coroutines Apache-2.0 (JetBrains s.r.o.
 ZXing core 3.5.4 (QR codes)                 Apache-2.0 (ZXing authors)
 Material icons (add, check, checklist,      Apache-2.0 (Google LLC)
   delete, flag, info, key, shield,
-  show_chart, speed, warning)
+  show_chart, speed, system_update_alt,
+  warning)
 tweetnacl-js 1.0.3 (Send from phone page,   Unlicense / public domain
   served to the phone, unmodified)            (TweetNaCl-js contributors)
 HaGeZi DNS blocklists (bundled data)        GPL-3.0 (see blocklists/NOTICE.txt

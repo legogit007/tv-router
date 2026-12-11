@@ -32,6 +32,8 @@ that credits you, unless you'd rather not be named.
 - The Send from phone page: anything that lets another device on the network read
   or replace a config
 - Signed list updates: anything that gets an unsigned or altered list accepted
+- In-app updates: anything that gets an APK installed that isn't an official
+  release signed with the release key, or an older version
 
 ## Out of scope
 

@@ -90,12 +90,24 @@ app only. Google Play Protect may also offer to
 
 ### Get updates
 
-TV Router doesn't update itself. To be told when a new release is out, track
-this repository with [Obtainium](https://github.com/ImranR98/Obtainium), a
-free app that checks GitHub releases and installs updates. Install Obtainium
-on the TV, choose *Add app* and enter `https://github.com/legogit007/tv-router`.
-Obtainium is made for touch screens, so a few of its screens can be awkward
-with a remote.
+TV Router can update itself, with the remote. Open *Updates* and
+choose *Check for updates*; if there's a newer release, choose *Install*. The
+first time, Android asks you to let TV Router install apps (*Install unknown
+apps*); TV Router opens that screen for you. *Check daily* (off by default)
+looks for a new release once a day.
+
+Before installing, TV Router checks that the release is published and
+immutable, that the APK's SHA-256 matches GitHub's and the release's
+`SHA256SUMS`, and that it's signed with the release certificate below. Android
+then checks the signature again. TV Router closes while Android replaces it,
+and routing starts again by itself. Only official releases update this way; a
+build you signed yourself doesn't.
+
+You can also track this repository with
+[Obtainium](https://github.com/ImranR98/Obtainium), a free app that checks
+GitHub releases and installs updates. Install Obtainium on the TV, choose *Add
+app* and enter `https://github.com/legogit007/tv-router`. Obtainium is made
+for touch screens, so a few of its screens can be awkward with a remote.
 
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.legogit007.tvrouter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flegogit007%2Ftv-router%22%2C%22author%22%3A%22legogit007%22%2C%22name%22%3A%22TV%20Router%22%7D"><img src="branding/badge-obtainium.png" height="60" alt="Get it on Obtainium"></a>
 
@@ -143,8 +155,8 @@ Streamer.
 ## Privacy and permissions
 
 TV Router has no analytics, no ads and no account. It makes no network calls of
-its own except the ones you turn on, such as the exit-IP check, the speed test
-and the optional daily list download, and each is listed with where it goes in
+its own except the ones you turn on, such as the exit-IP check, the speed test,
+the update check and the optional daily list download, and each is listed with where it goes in
 [PRIVACY.md](PRIVACY.md).
 
 | Permission | Why |
@@ -153,6 +165,7 @@ and the optional daily list download, and each is listed with where it goes in
 | Internet, network state | To connect the tunnels and notice when the network changes. |
 | Foreground service, notifications | To keep routing running and show that it is. |
 | Start at boot | So routed apps aren't left on the normal connection after a restart or update. |
+| Install unknown apps (granted in Settings when you first install an update) | Only for *Updates*, to install a newer official release of TV Router itself. |
 | Local network (Android 17 and later) | Only for Send from phone, which listens on your Wi-Fi while its QR code is shown. |
 | Notification access (optional, granted in Settings) | Only for Ad jump, to see YouTube's media session. Every notification type is switched off for TV Router. |
 
@@ -210,6 +223,9 @@ instead of an official release, not as an update to it.
 - Release builds aren't debuggable, are shrunk with R8, and log nothing below
   warning level.
 - The `adb` import provider accepts only the shell or root user.
+- In-app updates install only an APK for this package, newer than the one
+  running, whose SHA-256 matches the immutable GitHub release and which is
+  signed with the release certificate.
 - Every exported Go method recovers from panics, so nothing crosses the
   gomobile boundary.
 
