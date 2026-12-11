@@ -115,11 +115,17 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** Periodic check: restarts routing if the process was killed. */
+/**
+ * Periodic check: restarts routing if the process was killed. Also runs the
+ * daily update check when you turned it on and one is due (Updater.kt) on
+ * its own thread, and the job lasts until that check ends.
+ */
 class WatchdogJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         AutoStart.tryStart(this, "Watchdog")
-        return false // work finished synchronously
+        // When a check starts, the job stays running until it ends (JobService:
+        // return true and call jobFinished), so Android keeps the process for it.
+        return Updater.checkIfDue(this) { jobFinished(params, false) }
     }
     override fun onStopJob(params: JobParameters?) = false
 }

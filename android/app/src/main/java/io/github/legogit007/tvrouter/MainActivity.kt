@@ -30,6 +30,8 @@ import io.github.legogit007.tvrouter.ui.UiActions
 import io.github.legogit007.tvrouter.ui.UiApp
 import io.github.legogit007.tvrouter.ui.UiPermission
 import io.github.legogit007.tvrouter.ui.UiState
+import io.github.legogit007.tvrouter.ui.UpdatePhase
+import io.github.legogit007.tvrouter.ui.UpdateUi
 import org.json.JSONArray
 import org.json.JSONObject
 import phonesend.Phonesend
@@ -88,6 +90,20 @@ class MainActivity :
     private val routeLog: (String) -> Unit = { append(it) }
     private val stateListener: () -> Unit = { main.post { refresh() } }
     private val noticeListener: (String) -> Unit = { line -> main.post { state = state.copy(notice = line) } }
+
+    /** Updater progress, and Android asking to confirm an update. */
+    private val updateListener: () -> Unit = {
+        main.post {
+            state = state.copy(update = updateUi(state.update))
+            if (resumed) showUpdateConfirm()
+        }
+    }
+
+    /** Between onResume and onPause: an activity in front may start Android's install confirmation. */
+    private var resumed = false
+
+    /** "Check daily" was toggled on this screen, so state holds the newest value. Main thread. */
+    private var dailyTouched = false
 
     /**
      * While the screen is visible and routing runs, speeds and handshake ages
@@ -202,6 +218,7 @@ class MainActivity :
         RouterVpnService.listeners.add(routeLog)
         RouterVpnService.stateListeners.add(stateListener)
         RouterVpnService.noticeListeners.add(noticeListener)
+        Updater.listeners.add(updateListener)
         setContent { TvRouterTheme { RouterScreen(state, readStats, readLog, this) } }
         worker.execute {
             val wiped = store.wipeLegacyPlaintext()
@@ -222,9 +239,16 @@ class MainActivity :
         refresh() // picks up configs imported over adb and the battery choice
         main.removeCallbacks(statusTick)
         main.postDelayed(statusTick, STATUS_EVERY_MS)
+        resumed = true
+        showUpdateConfirm()
+        // Back from Android's confirmation without an answer: end that session.
+        Updater.abandonIfUnanswered(this, getString(R.string.notice_update_unanswered))
+        // The daily update check, when it's on and due (off by default).
+        Updater.checkIfDue(this)
     }
 
     override fun onPause() {
+        resumed = false
         main.removeCallbacks(statusTick)
         super.onPause()
     }
@@ -240,6 +264,7 @@ class MainActivity :
         RouterVpnService.listeners.remove(routeLog)
         RouterVpnService.stateListeners.remove(stateListener)
         RouterVpnService.noticeListeners.remove(noticeListener)
+        Updater.listeners.remove(updateListener)
         main.removeCallbacks(statusTick)
         worker.execute { prober.stopAll() }
         worker.shutdown()
@@ -311,6 +336,13 @@ class MainActivity :
             }
             val vpnAllowed = Permissions.vpnAllowed(this)
             val allowed = Blocking.allowed(this)
+            val updateBase = UpdateUi(
+                supported = Updater.supported(this),
+                current = BuildConfig.VERSION_NAME,
+                daily = Updater.dailyEnabled(this),
+                canInstall = Updater.canInstall(this),
+                checkedAt = Updater.lastChecked(this)
+            )
             main.post {
                 state = state.copy(
                     routingOn = r != null || demoStats, phase = if (demoStats) RoutingPhase.ON else phase,
@@ -326,7 +358,10 @@ class MainActivity :
                     permissions = permissions, vpnAllowed = vpnAllowed,
                     privacy = privacy,
                     allowed = allowed,
-                    spares = spares
+                    spares = spares,
+                    // "Check daily" as the screen has it: a toggle made while this
+                    // refresh ran is newer than what it read.
+                    update = updateUi(updateBase.copy(daily = state.update.daily.takeIf { dailyTouched } ?: updateBase.daily))
                 )
                 stats = stats.copy(tunnels = tunnels, adJumped = AdJump.jumped.get(), finderCount = r?.candidateCount() ?: 0L)
             }
@@ -492,6 +527,48 @@ class MainActivity :
             dnsLookups = n * 4, dotRefused = n / 4, dropped = n / 2, noIpv6 = listOf("GB")
         )
         append("Demo tick $n")
+    }
+
+    /**
+     * [base] (what refresh() read from Android and the preferences) with the
+     * updater's live status on top. Main thread.
+     */
+    private fun updateUi(base: UpdateUi): UpdateUi {
+        val s = Updater.status
+        val r = s.available
+        return base.copy(
+            phase = when (s.phase) {
+                Updater.Phase.IDLE -> UpdatePhase.IDLE
+                Updater.Phase.CHECKING -> UpdatePhase.CHECKING
+                Updater.Phase.DOWNLOADING -> UpdatePhase.DOWNLOADING
+                Updater.Phase.VERIFYING -> UpdatePhase.VERIFYING
+                Updater.Phase.INSTALLING -> UpdatePhase.INSTALLING
+            },
+            available = r?.version,
+            sizeBytes = r?.apkSize ?: 0L,
+            notes = r?.notes.orEmpty(),
+            upToDate = s.upToDate,
+            progress = s.progress,
+            error = s.error,
+            installFailed = s.installFailed,
+            checkedAt = if (s.phase == Updater.Phase.IDLE) Updater.lastChecked(this) else base.checkedAt
+        )
+    }
+
+    /**
+     * Shows Android's install confirmation, if it asked for one. Only while
+     * this screen is in front: Android 17 extends its background activity
+     * launch limits to IntentSender (behaviour changes, "BAL hardening"), and
+     * a screen in front may start another. Main thread.
+     */
+    private fun showUpdateConfirm() {
+        val confirm = Updater.takeConfirm() ?: return
+        try {
+            startActivity(confirm)
+        } catch (e: Exception) {
+            append("Install confirmation didn't open: ${e.javaClass.simpleName}")
+            Updater.abandon(this, getString(R.string.notice_update_confirm_failed))
+        }
     }
 
     // ---- UiActions ----
@@ -1118,6 +1195,41 @@ class MainActivity :
             }
             main.post { state = state.copy(speedTesting = false, speedResults = state.speedResults + results) }
         }
+    }
+
+    override fun checkForUpdates() {
+        dismissNotice()
+        Updater.checkNow(this)
+    }
+
+    override fun installUpdate() {
+        dismissNotice()
+        // canInstall can change in Settings while the pane is open.
+        val can = Updater.canInstall(this)
+        state = state.copy(update = state.update.copy(canInstall = can))
+        if (can) Updater.install(this) else allowInstalls()
+    }
+
+    override fun toggleDailyUpdates() {
+        dismissNotice()
+        val on = !state.update.daily
+        dailyTouched = true
+        Updater.setDaily(this, on)
+        state = state.copy(update = state.update.copy(daily = on))
+        append(if (on) "Daily update check turned on." else "Daily update check turned off.")
+        // Turning it on checks now if one is due; after that, once a day.
+        if (on) Updater.checkIfDue(this)
+    }
+
+    /**
+     * Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES for this package (API 26):
+     * on the Google TV Streamer it opens Settings' ExternalSourcesActivity
+     * (resolved over adb, 2026-12-11). onResume re-reads the answer.
+     */
+    override fun allowInstalls() {
+        dismissNotice()
+        val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri())
+        if (!openSystemScreen(i)) notice(getString(R.string.notice_no_settings_screen))
     }
 
     private companion object {
