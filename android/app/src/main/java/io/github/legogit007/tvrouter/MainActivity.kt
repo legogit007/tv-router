@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Main TV screen (Compose for TV, two panes). The screen's state and most
- * actions live in [RouterViewModel]; ui/RouterScreen.kt only draws it. This
+ * actions live in [RouterViewModel]; the ui package only draws it. This
  * class keeps what needs an Activity: Android's VPN and permission dialogs,
  * system Settings screens, the update confirmation, and the lifecycle
  * (routing comes back on when the app opens, the phone port closes when it
