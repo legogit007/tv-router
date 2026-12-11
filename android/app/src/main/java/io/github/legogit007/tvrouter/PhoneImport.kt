@@ -28,8 +28,20 @@ class PendingConfig(
     val text: String
 )
 
+/** A phone asked for a backup; waits for Allow / Don't allow on the TV. */
+class BackupAsk(val code: String, val fromIp: String)
+
+/** A backup the phone sent, decrypted and checked, waiting for Restore on the TV. Memory only. */
+class PendingRestore(
+    val summary: Backup.Summary,
+    val fromIp: String,
+    /** The decrypted backup, with keys. Never logged or shown; dropped after the decision. */
+    val json: String
+)
+
 /**
- * "Send from phone" session (docs/send-from-phone.md). Wraps the Go http receiver
+ * "Send from phone" session (docs/send-from-phone.md), or with [backup], "Back
+ * up with phone": the phone makes an encrypted backup or restores one. Wraps the Go http receiver
  * and holds at most one pending config. Callbacks arrive on Go threads; the
  * owner posts them to the main thread.
  */
@@ -38,7 +50,10 @@ class PhoneImport(
     private val onPending: (PendingConfig) -> Unit,
     private val onOpened: (String) -> Unit,
     private val onStopped: (String) -> Unit,
-    private val log: (String) -> Unit
+    private val log: (String) -> Unit,
+    val backup: Boolean = false,
+    private val onBackupAsk: (BackupAsk) -> Unit = {},
+    private val onRestore: (PendingRestore) -> Unit = {}
 ) {
     companion object {
         /** Long enough to find the file on the phone and send it. */
@@ -86,7 +101,8 @@ class PhoneImport(
         val address: String get() = url.substringBefore('#')
     }
 
-    @Volatile private var pending: PendingConfig? = null
+    /** Something the TV is asking about: a config, a backup request or a restore. */
+    @Volatile private var pending: Any? = null
     private val receiver: Receiver = Phonesend.newReceiver(object : Events {
         // Go threads. gobind: an exception crossing the boundary ends the process.
         override fun offer(country: String, summaryJSON: String, confText: String, fromIP: String): Boolean = try {
@@ -108,6 +124,30 @@ class PhoneImport(
                 )
                 pending = p
                 onPending(p)
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+
+        override fun backupRequested(code: String, fromIP: String): Boolean = try {
+            synchronized(this@PhoneImport) {
+                if (pending != null || !backup) return@synchronized false
+                val a = BackupAsk(code, fromIP)
+                pending = a
+                onBackupAsk(a)
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+
+        override fun restoreOffered(summaryJSON: String, payloadJSON: String, fromIP: String): Boolean = try {
+            synchronized(this@PhoneImport) {
+                if (pending != null || !backup) return@synchronized false
+                val p = PendingRestore(Backup.parseSummary(summaryJSON), fromIP, payloadJSON)
+                pending = p
+                onRestore(p)
                 true
             }
         } catch (_: Throwable) {
@@ -144,14 +184,29 @@ class PhoneImport(
 
     /** Starts listening; throws with a user-readable message on failure. */
     fun start(lanIp: String): Session {
-        val info = JSONObject(receiver.start(lanIp, SESSION_SECONDS.toLong()))
+        val info = JSONObject(
+            if (backup) receiver.startBackup(lanIp, SESSION_SECONDS.toLong()) else receiver.start(lanIp, SESSION_SECONDS.toLong())
+        )
         return Session(info.getString("url"))
     }
 
     fun stop() = receiver.stop()
 
     /**
-     * Clears the pending config so the phone may send the next one, and
+     * After Allow: encrypts [json] (Backup.build) with the phone's passphrase
+     * so the phone can download it. Slow (scrypt, seconds): worker thread.
+     * Throws if it couldn't.
+     */
+    fun sealBackup(json: String) {
+        try {
+            receiver.sealBackup(json)
+        } finally {
+            synchronized(this) { pending = null }
+        }
+    }
+
+    /**
+     * Clears the pending item so the phone may send the next one, and
      * tells the phone the outcome ([Phonesend.StateImported],
      * [Phonesend.StateDeclined] or [Phonesend.StateFailed]); [message] is
      * shown on the phone, so it never contains config text.

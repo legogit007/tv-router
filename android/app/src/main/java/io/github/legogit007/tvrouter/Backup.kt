@@ -1,0 +1,141 @@
+package io.github.legogit007.tvrouter
+
+import android.content.Context
+import java.time.Instant
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The backup made and restored through the phone (docs/send-from-phone.md,
+ * "Backup and restore"): every country's configs, the apps and their
+ * countries, and the settings. The Go receiver (golib/phonesend/backup.go)
+ * encrypts it with the passphrase typed on the phone and checks it again
+ * before a restore is offered; it's plain text only in this process's memory.
+ */
+object Backup {
+    /** Settings in a backup; the Go side accepts these names only (backupSettings). */
+    private const val BLOCKING = "blocking"
+    private const val FINDER = "findTrackers"
+    private const val LIST_UPDATES = "listAutoUpdate"
+    private const val AD_JUMP = "adJump"
+    private const val STRICT = "strictLocation"
+    private const val LOCAL = "localDevices"
+    private const val SHOW_ALL = "showAllApps"
+    private const val UPDATE_DAILY = "updateDaily"
+
+    /** What a restore would bring, for the TV's question. No key material. */
+    data class Summary(
+        val created: String,
+        val appVersion: String,
+        /** Country → configs (main and spares). */
+        val countries: Map<String, Int>,
+        val apps: Int,
+        val routes: Int,
+        val allowed: Int
+    )
+
+    fun parseSummary(json: String): Summary {
+        val o = JSONObject(json)
+        val c = o.getJSONObject("countries")
+        return Summary(
+            o.optString("created"),
+            o.optString("appVersion"),
+            c.keys().asSequence().associateWith { c.getInt(it) }.toSortedMap(),
+            o.optInt("apps"),
+            o.optInt("routes"),
+            o.optInt("allowed")
+        )
+    }
+
+    /** Builds the backup's JSON. Worker thread: reads every config. */
+    fun build(ctx: Context): String {
+        val store = ConfigStore(ctx)
+        val countries = JSONObject()
+        for (cc in store.countries()) {
+            countries.put(cc, JSONArray(listOf(store.get(cc)) + store.spares(cc)))
+        }
+        require(countries.length() > 0) { "there are no countries to back up" }
+        val routes = RouteStore(ctx)
+        val (levels, home) = Blocking.levelsForBackup(ctx)
+        return JSONObject()
+            .put("format", phonesend.Phonesend.BackupFormat)
+            .put("version", phonesend.Phonesend.BackupVersion)
+            .put("created", Instant.now().toString())
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .put("countries", countries)
+            .put("apps", JSONArray(routes.added()))
+            .put("routes", JSONObject(routes.read() as Map<*, *>))
+            .put(
+                "settings",
+                JSONObject()
+                    .put(BLOCKING, Blocking.enabled(ctx))
+                    .put(FINDER, Blocking.finderEnabled(ctx))
+                    .put(LIST_UPDATES, Blocking.autoUpdateEnabled(ctx))
+                    .put(AD_JUMP, AdJump.enabled(ctx))
+                    .put(STRICT, Privacy.strict(ctx))
+                    .put(LOCAL, LocalNetwork.enabled(ctx))
+                    .put(SHOW_ALL, AppCatalog(ctx).showAll())
+                    .put(UPDATE_DAILY, Updater.dailyEnabled(ctx))
+            )
+            .put("blockLevels", JSONObject(levels as Map<*, *>))
+            .put("homeLevels", JSONObject(home as Map<*, *>))
+            .put("allowed", JSONArray(Blocking.allowed(ctx)))
+            .toString()
+    }
+
+    /**
+     * Replaces this TV's countries, apps and settings with the backup's
+     * ([json], already checked by phonesend.CheckBackup). Every config is
+     * checked again before anything changes; countries not in the backup are
+     * removed. Worker thread.
+     */
+    fun restore(ctx: Context, json: String) {
+        val o = JSONObject(json)
+        val c = o.getJSONObject("countries")
+        val configs = c.keys().asSequence().associateWith { cc ->
+            val a = c.getJSONArray(cc)
+            List(a.length()) { a.getString(it) }
+        }
+        require(configs.isNotEmpty()) { "the backup has no countries" }
+        for ((cc, list) in configs) {
+            ConfigStore.checkCountry(cc)
+            require(list.isNotEmpty() && list.size <= 1 + ConfigStore.MAX_SPARES) { "$cc: wrong number of configs" }
+            list.forEach { tvroute.Tvroute.validateConfig(it) }
+        }
+
+        val store = ConfigStore(ctx)
+        for (cc in store.countries() - configs.keys) store.delete(cc)
+        for ((cc, list) in configs) {
+            store.put(cc, list.first())
+            store.deleteSpares(cc)
+            list.drop(1).forEach { store.addSpare(cc, it) }
+        }
+
+        fun strings(key: String) = o.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        fun ints(key: String) = o.optJSONObject(key)?.let { m -> m.keys().asSequence().associateWith { m.getInt(it) } }.orEmpty()
+        val r = o.optJSONObject("routes")
+        RouteStore(ctx).replaceAll(
+            strings("apps"),
+            r?.keys()?.asSequence()?.associateWith { r.getString(it) }.orEmpty()
+        )
+        Blocking.restoreLevels(ctx, ints("blockLevels"), ints("homeLevels"))
+        Blocking.replaceAllowed(ctx, strings("allowed"))
+
+        val s = o.optJSONObject("settings") ?: JSONObject()
+        fun has(k: String) = s.has(k)
+        if (has(BLOCKING)) Blocking.setEnabled(ctx, s.getBoolean(BLOCKING))
+        if (has(FINDER)) Blocking.setFinderEnabled(ctx, s.getBoolean(FINDER))
+        if (has(LIST_UPDATES)) Blocking.setAutoUpdate(ctx, s.getBoolean(LIST_UPDATES))
+        if (has(AD_JUMP)) AdJump.setEnabled(ctx, s.getBoolean(AD_JUMP))
+        if (has(STRICT)) Privacy.setStrict(ctx, s.getBoolean(STRICT))
+        if (has(LOCAL)) LocalNetwork.setEnabled(ctx, s.getBoolean(LOCAL))
+        if (has(SHOW_ALL)) AppCatalog(ctx).setShowAll(s.getBoolean(SHOW_ALL))
+        if (has(UPDATE_DAILY)) Updater.setDaily(ctx, s.getBoolean(UPDATE_DAILY))
+
+        // While routing runs, apply all of it: the blocking switch and lists,
+        // then the VPN, which the service rebuilds without a gap with the
+        // restored apps, countries, keys and levels.
+        RouterVpnService.router?.let { Blocking.apply(ctx, it) }
+        RouterVpnService.restartIfRunning(ctx, "Restored a backup")
+    }
+}

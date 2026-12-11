@@ -166,6 +166,7 @@ label {
   margin: 0 0 6px;
 }
 input[type='text'],
+input[type='password'],
 select,
 textarea {
   width: 100%;
@@ -314,5 +315,26 @@ textarea:focus {
 a.btn {
   text-align: center;
   text-decoration: none;
+  margin-top: 12px;
+}
+.code {
+  font:
+    700 2rem/1.2 ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  margin: 10px 0 4px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.row .btn {
+  flex: 1;
+  margin-top: 0;
+}
+.gap {
   margin-top: 12px;
 }

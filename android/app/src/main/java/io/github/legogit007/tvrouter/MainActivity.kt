@@ -17,11 +17,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import io.github.legogit007.tvrouter.ui.AppPrivacy
+import io.github.legogit007.tvrouter.ui.BackupAskUi
 import io.github.legogit007.tvrouter.ui.BlockedSite
 import io.github.legogit007.tvrouter.ui.LiveStats
 import io.github.legogit007.tvrouter.ui.PendingUi
 import io.github.legogit007.tvrouter.ui.PhoneUi
 import io.github.legogit007.tvrouter.ui.PrivacyUi
+import io.github.legogit007.tvrouter.ui.RestoreUi
 import io.github.legogit007.tvrouter.ui.RouterScreen
 import io.github.legogit007.tvrouter.ui.RoutingPhase
 import io.github.legogit007.tvrouter.ui.Speed
@@ -160,6 +162,12 @@ class MainActivity :
 
     /** Holds the plaintext config until the user answers; never put in UiState. */
     private var pendingConfig: PendingConfig? = null
+
+    /** Holds the decrypted backup until the user answers; never put in UiState. */
+    private var pendingRestore: PendingRestore? = null
+
+    /** The next phone session is "Back up with phone" (kept across the permission question). */
+    private var phoneBackup = false
 
     // Local network protection: runtime permission, API 37+ only.
     private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -942,9 +950,14 @@ class MainActivity :
         }
     }
 
-    override fun startPhoneImport() {
+    override fun startPhoneImport() = startPhone(backup = false)
+
+    override fun startPhoneBackup() = startPhone(backup = true)
+
+    private fun startPhone(backup: Boolean) {
         dismissNotice()
         if (phoneImport != null) return
+        phoneBackup = backup
         // developer.android.com/privacy-and-security/local-network-permission:
         // request only when targeting and running on API 37+.
         if (Build.VERSION.SDK_INT >= 37 &&
@@ -963,13 +976,20 @@ class MainActivity :
             notice(getString(R.string.phone_no_lan))
             return
         }
+        if (phoneBackup && store.countries().isEmpty()) {
+            notice(getString(R.string.backup_nothing))
+            return
+        }
         lateinit var session: PhoneImport
         session = PhoneImport(
             this,
             onPending = { p -> main.post { if (phoneImport === session) showPending(p) } },
             onOpened = { ip -> main.post { if (phoneImport === session) showPhoneConnected(ip) } },
             onStopped = { reason -> main.post { if (phoneImport === session) closePhone(reason) } },
-            log = ::append
+            log = ::append,
+            backup = phoneBackup,
+            onBackupAsk = { a -> main.post { if (phoneImport === session) showBackupAsk(a) } },
+            onRestore = { p -> main.post { if (phoneImport === session) showRestore(p) } }
         )
         phoneImport = session
         worker.execute {
@@ -979,7 +999,7 @@ class MainActivity :
                 val expires = System.currentTimeMillis() + PhoneImport.SESSION_SECONDS * 1000L
                 main.post {
                     if (phoneImport === session) {
-                        state = state.copy(phone = PhoneUi(s.address, qr, expires))
+                        state = state.copy(phone = PhoneUi(s.address, qr, expires, backup = session.backup))
                     } else {
                         session.stop() // closed while starting
                     }
@@ -1009,9 +1029,72 @@ class MainActivity :
         )
     }
 
+    private fun showBackupAsk(a: BackupAsk) {
+        state = state.copy(phone = state.phone?.copy(ask = BackupAskUi(a.code, a.fromIp), message = null))
+    }
+
+    private fun showRestore(p: PendingRestore) {
+        pendingRestore = p
+        state = state.copy(phone = state.phone?.copy(restore = RestoreUi(p.summary, p.fromIp), message = null))
+    }
+
+    override fun answerBackup(allow: Boolean) {
+        val session = phoneImport ?: return
+        if (state.phone?.ask == null) return
+        if (!allow) {
+            session.resolve(Phonesend.StateDeclined)
+            append("Didn't allow the backup the phone asked for.")
+            state = state.copy(phone = state.phone?.copy(ask = null, message = getString(R.string.backup_not_allowed)))
+            return
+        }
+        state = state.copy(phone = state.phone?.copy(ask = null, working = true, message = null))
+        worker.execute {
+            val msg = try {
+                session.sealBackup(Backup.build(this))
+                append("Made an encrypted backup for the phone to save.")
+                getString(R.string.backup_made)
+            } catch (e: Exception) {
+                append("Backup failed: ${e.message}")
+                getString(R.string.backup_failed, e.message ?: "")
+            }
+            main.post { state = state.copy(phone = state.phone?.copy(working = false, message = msg)) }
+        }
+    }
+
+    override fun answerRestore(restore: Boolean) {
+        val p = pendingRestore ?: return
+        val session = phoneImport
+        pendingRestore = null
+        if (!restore) {
+            session?.resolve(Phonesend.StateDeclined)
+            append("Didn't restore the backup from the phone.")
+            state = state.copy(phone = state.phone?.copy(restore = null, message = getString(R.string.restore_not_done)))
+            return
+        }
+        state = state.copy(phone = state.phone?.copy(restore = null, working = true, message = null))
+        worker.execute {
+            val msg = try {
+                Backup.restore(this, p.json)
+                append("Restored a backup from the phone: ${p.summary.countries.keys.joinToString(", ")}.")
+                session?.resolve(Phonesend.StateImported, getString(R.string.restore_done_phone))
+                getString(R.string.restore_done)
+            } catch (e: Exception) {
+                append("Restore failed: ${e.message}")
+                session?.resolve(Phonesend.StateFailed, e.message ?: "")
+                getString(R.string.restore_failed, e.message ?: "")
+            }
+            main.post {
+                state = state.copy(phone = state.phone?.copy(working = false, message = msg))
+                dailyTouched = false // show the restored "Check daily"
+                refresh()
+            }
+        }
+    }
+
     private fun closePhone(reason: String) {
         phoneImport = null
         pendingConfig = null
+        pendingRestore = null
         if (state.phone != null) append("Phone sending closed. $reason")
         state = state.copy(phone = null)
     }

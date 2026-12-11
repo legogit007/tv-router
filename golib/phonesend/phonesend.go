@@ -72,6 +72,16 @@ type Events interface {
 	Log(line string)
 	// Stopped is called once when the server stops, with the reason.
 	Stopped(reason string)
+	// BackupRequested (backup sessions) asks the TV to allow a backup for
+	// the phone at fromIP, which shows code (CompareCode). Return false if
+	// busy. On Allow the app calls Receiver.SealBackup; on Don't, Answer
+	// with StateDeclined.
+	BackupRequested(code, fromIP string) bool
+	// RestoreOffered (backup sessions) hands a decrypted, checked backup
+	// (payloadJSON, a Backup) to the app for Restore on the TV, with its
+	// summary (BackupSummary, no keys). Return false if busy. The app
+	// reports the outcome with Receiver.Answer.
+	RestoreOffered(summaryJSON, payloadJSON, fromIP string) bool
 }
 
 // Answer states, reported by the app with Receiver.Answer and shown on the
@@ -105,10 +115,18 @@ type Receiver struct {
 	answers map[int]answer
 	open    int // the offer the TV is asking about, 0 for none
 	opened  map[string]bool
+
+	// Backup sessions (backup.go).
+	backup     bool
+	pass       string         // the passphrase of the backup request the TV is asking about
+	files      map[int][]byte // encrypted backups, by offer number
+	downloads  int
+	wrong      int  // wrong restore passphrases
+	decrypting bool // a restore is being decrypted
 }
 
 func NewReceiver(ev Events) *Receiver {
-	return &Receiver{ev: ev, answers: map[int]answer{}, opened: map[string]bool{}}
+	return &Receiver{ev: ev, answers: map[int]answer{}, opened: map[string]bool{}, files: map[int][]byte{}}
 }
 
 func recoverTo(err *error) {
@@ -129,6 +147,16 @@ type Info struct {
 // on a random port for ttlSec seconds and returns Info as JSON.
 func (r *Receiver) Start(lanIP string, ttlSec int) (out string, err error) {
 	defer recoverTo(&err)
+	return r.start(lanIP, ttlSec, false)
+}
+
+// StartBackup is Start for a backup session: the phone page makes a backup
+// of the TV's setup or restores one (backup.go) instead of sending a config.
+func (r *Receiver) StartBackup(lanIP string, ttlSec int) (out string, err error) {
+	defer recoverTo(&err)
+	r.mu.Lock()
+	r.backup = true
+	r.mu.Unlock()
 	return r.start(lanIP, ttlSec, false)
 }
 
@@ -260,6 +288,7 @@ func (r *Receiver) Answer(state, msg string) {
 	if r.open != 0 {
 		r.answers[r.open] = answer{state, msg}
 		r.open = 0
+		r.pass = ""
 	}
 }
 
@@ -277,6 +306,7 @@ func (r *Receiver) render(w http.ResponseWriter, status int, d pageData) {
 	d.Nacl = template.JS(naclJS)  // #nosec G203 -- embedded file, never input
 	d.Known = r.knownCountries()
 	r.mu.Lock()
+	d.Backup = r.backup
 	if r.pub != nil {
 		d.Key = base64.RawURLEncoding.EncodeToString(r.pub[:])
 	}
@@ -300,6 +330,64 @@ func (r *Receiver) reply(w http.ResponseWriter, req *http.Request, status int, i
 		ID      int    `json:"id,omitempty"`
 		Message string `json:"message,omitempty"`
 	}{status < 300, id, msg})
+}
+
+// replyMsg is reply with the page showing msg (as an error unless status < 300).
+func (r *Receiver) replyMsg(w http.ResponseWriter, req *http.Request, status int, id int, msg string) {
+	class := "err"
+	if status < 300 {
+		class = "ok"
+	}
+	r.reply(w, req, status, id, msg, pageData{Msg: msg, Class: class, Form: true})
+}
+
+// uploadError answers a form that couldn't be read or opened.
+func (r *Receiver) uploadError(w http.ResponseWriter, req *http.Request, err error, tooLarge string) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		r.replyMsg(w, req, http.StatusRequestEntityTooLarge, 0, tooLarge)
+		return
+	}
+	msg := "The form didn't arrive complete. Try again."
+	if _, ok := errors.AsType[formError](err); ok {
+		msg = err.Error()
+	}
+	r.replyMsg(w, req, http.StatusBadRequest, 0, msg)
+}
+
+// reserve takes the next offer number for something the TV will be asked
+// about, unless the session has had enough or the TV is still asking about
+// another; then it answers the phone itself and returns false.
+func (r *Receiver) reserve(w http.ResponseWriter, req *http.Request) (int, bool) {
+	r.mu.Lock()
+	if r.uploads >= maxUploads {
+		r.mu.Unlock()
+		msg := "This session has received enough. Start a new one on the TV."
+		r.reply(w, req, http.StatusTooManyRequests, 0, msg, pageData{Msg: msg, Class: "err"})
+		return 0, false
+	}
+	if r.open != 0 {
+		r.mu.Unlock()
+		r.busy(w, req)
+		return 0, false
+	}
+	r.uploads++
+	n := r.uploads
+	r.open = n
+	r.answers[n] = answer{state: StateWaiting}
+	r.mu.Unlock()
+	return n, true
+}
+
+// release undoes reserve when the app didn't take the offer.
+func (r *Receiver) release(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.uploads--
+	delete(r.answers, n)
+	if r.open == n {
+		r.open = 0
+		r.pass = ""
+	}
 }
 
 func wantsJSON(req *http.Request) bool {
@@ -391,7 +479,7 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.mu.Lock()
-	host, token, stopped := r.host, r.token, r.stopped
+	host, token, stopped, backup := r.host, r.token, r.stopped, r.backup
 	r.mu.Unlock()
 	if stopped {
 		plain(w, http.StatusGone)
@@ -403,12 +491,14 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	got, sub, _ := strings.Cut(strings.TrimPrefix(req.URL.Path, "/"), "/")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 || (sub != "" && sub != "status") {
+	if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 || (sub != "" && sub != "status" && (!backup || sub != "backup")) {
 		r.badRequest(w, http.StatusNotFound)
 		return
 	}
 	isPage := sub == "" && (req.Method == http.MethodGet || req.Method == http.MethodHead)
-	if !sameOrigin(req, host, isPage) {
+	// The backup download is a navigation from the page (a link).
+	isDownload := sub == "backup" && req.Method == http.MethodGet
+	if !sameOrigin(req, host, isPage || isDownload) {
 		r.logf("Phone request refused: it came from another site (Origin %q, Sec-Fetch-Site %q).",
 			truncate(req.Header.Get("Origin"), 80), truncate(req.Header.Get("Sec-Fetch-Site"), 20))
 		r.badRequest(w, http.StatusForbidden)
@@ -418,7 +508,9 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case sub == "status" && req.Method == http.MethodGet:
 		r.status(w, req)
-	case sub == "status":
+	case isDownload:
+		r.download(w, req)
+	case sub == "status" || sub == "backup":
 		w.Header().Set("Allow", "GET")
 		plain(w, http.StatusMethodNotAllowed)
 	case isPage:
@@ -426,6 +518,8 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 			r.noteOpened(from)
 		}
 		r.render(w, http.StatusOK, pageData{Form: true})
+	case req.Method == http.MethodPost && backup:
+		r.backupUpload(w, req, from)
 	case req.Method == http.MethodPost:
 		r.upload(w, req, from)
 	default:
@@ -486,7 +580,7 @@ type Summary struct {
 
 func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string) {
 	req.Body = http.MaxBytesReader(w, req.Body, MaxBody)
-	sealed, err := readForm(req)
+	sealed, err := readForm(req, MaxBody)
 	var cc, text string
 	if err == nil {
 		r.mu.Lock()
@@ -495,16 +589,7 @@ func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string)
 		cc, text, err = unseal(sealed, priv)
 	}
 	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			msg := "That file is too large for a WireGuard config."
-			r.reply(w, req, http.StatusRequestEntityTooLarge, 0, msg, pageData{Msg: msg, Class: "err", Form: true})
-			return
-		}
-		msg := "The form didn't arrive complete. Try again."
-		if _, ok := errors.AsType[formError](err); ok {
-			msg = err.Error()
-		}
-		r.reply(w, req, http.StatusBadRequest, 0, msg, pageData{Msg: msg, Class: "err", Form: true})
+		r.uploadError(w, req, err, "That file is too large for a WireGuard config.")
 		return
 	}
 	cfg, err := wgconf.Parse(text) // errors never contain key text
@@ -524,37 +609,17 @@ func (r *Receiver) upload(w http.ResponseWriter, req *http.Request, from string)
 
 	// Reserve a slot first so concurrent uploads can't exceed maxUploads,
 	// and register the offer before the app can answer it.
-	r.mu.Lock()
-	if r.uploads >= maxUploads {
-		r.mu.Unlock()
-		msg := "This session has received enough configs. Start a new one on the TV."
-		r.reply(w, req, http.StatusTooManyRequests, 0, msg, pageData{Msg: msg, Class: "err"})
+	n, ok := r.reserve(w, req)
+	if !ok {
 		return
 	}
-	if r.open != 0 {
-		r.mu.Unlock()
-		r.busy(w, req)
-		return
-	}
-	r.uploads++
-	n := r.uploads
-	r.open = n
-	r.answers[n] = answer{state: StateWaiting}
-	r.mu.Unlock()
-
 	accepted := false
 	func() {
 		defer func() { _ = recover() }()
 		accepted = r.ev.Offer(cc, string(sj), text, from)
 	}()
 	if !accepted {
-		r.mu.Lock()
-		r.uploads--
-		delete(r.answers, n)
-		if r.open == n {
-			r.open = 0
-		}
-		r.mu.Unlock()
+		r.release(n)
 		r.busy(w, req)
 		return
 	}
@@ -582,7 +647,7 @@ func (e formError) Error() string { return string(e) }
 // and returns the sealed upload. Plain "file", "text" or "country" fields
 // (the page without its script) are refused: the config would cross the
 // network readable.
-func readForm(req *http.Request) (sealed []byte, err error) {
+func readForm(req *http.Request, maxBody int) (sealed []byte, err error) {
 	mt, params, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
 		return nil, formError("Unexpected form encoding.")
@@ -600,13 +665,13 @@ func readForm(req *http.Request) (sealed []byte, err error) {
 		if err != nil {
 			return nil, err
 		}
-		b, err := io.ReadAll(io.LimitReader(p, MaxBody+1))
+		b, err := io.ReadAll(io.LimitReader(p, int64(maxBody)+1))
 		_ = p.Close() // in-memory part: nothing to report
 		if err != nil {
 			return nil, err
 		}
-		if len(b) > MaxBody {
-			return nil, &http.MaxBytesError{Limit: MaxBody}
+		if len(b) > maxBody {
+			return nil, &http.MaxBytesError{Limit: int64(maxBody)}
 		}
 		if p.FormName() == "sealed" {
 			b64 = b
@@ -632,16 +697,9 @@ type sealedPayload struct {
 // unseal opens ephemeral public key (32) || nonce (24) || NaCl box, made
 // by the page with tweetnacl's nacl.box for this session's public key.
 func unseal(sealed []byte, priv *[32]byte) (cc, text string, err error) {
-	if priv == nil || len(sealed) < 32+24+box.Overhead {
-		return "", "", formError("The encrypted file arrived damaged. Try again.")
-	}
-	var peer [32]byte
-	var nonce [24]byte
-	copy(peer[:], sealed[:32])
-	copy(nonce[:], sealed[32:56])
-	plain, ok := box.Open(nil, sealed[56:], &nonce, &peer, priv)
-	if !ok {
-		return "", "", formError("The TV couldn't decrypt the file: the page was made for another session. Scan the code on the TV again.")
+	plain, err := openBox(sealed, priv)
+	if err != nil {
+		return "", "", err
 	}
 	var p sealedPayload
 	if err := json.Unmarshal(plain, &p); err != nil {
@@ -662,6 +720,22 @@ func unseal(sealed []byte, priv *[32]byte) (cc, text string, err error) {
 		return "", "", formError("That file isn't a text WireGuard config.")
 	}
 	return cc, body, nil
+}
+
+// openBox opens ephemeral public key (32) || nonce (24) || NaCl box.
+func openBox(sealed []byte, priv *[32]byte) ([]byte, error) {
+	if priv == nil || len(sealed) < 32+24+box.Overhead {
+		return nil, formError("The encrypted file arrived damaged. Try again.")
+	}
+	var peer [32]byte
+	var nonce [24]byte
+	copy(peer[:], sealed[:32])
+	copy(nonce[:], sealed[32:56])
+	plain, ok := box.Open(nil, sealed[56:], &nonce, &peer, priv)
+	if !ok {
+		return nil, formError("The TV couldn't decrypt the file: the page was made for another session. Scan the code on the TV again.")
+	}
+	return plain, nil
 }
 
 func isText(b []byte) bool {

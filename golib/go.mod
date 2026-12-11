@@ -8,6 +8,7 @@ toolchain go1.27.5
 // docs/building.md), not typed by hand.
 
 require (
+	filippo.io/age v1.4.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
@@ -15,6 +16,7 @@ require (
 )
 
 require (
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/google/btree v1.1.2 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.64.0 // indirect

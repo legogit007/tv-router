@@ -108,6 +108,69 @@ just before the server starts, and only on those versions.
 
 The QR code is drawn with [ZXing](https://github.com/zxing/zxing) core.
 
+## Backup and restore
+
+*Countries › Back up with phone* opens the same kind of session in backup
+mode: the same server, code, session key, limits and checks, with a page that
+makes a backup or restores one. The backup holds every country's configs (the
+WireGuard private keys), the apps and their countries, the per-app blocking
+levels, the allowed sites and the settings. It's JSON with a format name and
+version; the TV encrypts it, so the plain backup never leaves the TV.
+
+**Encryption.** The file is an [age](https://age-encryption.org/v1) file
+(C2SP age v1) with one scrypt recipient, made with `filippo.io/age` 1.4.0:
+scrypt (N = 2^18, r = 8, p = 1) derives the file key wrap from the passphrase,
+and the payload is ChaCha20-Poly1305 in 64 KiB chunks. N = 2^18 is age's
+default and above OWASP's scrypt minimum (N = 2^17); it took 3.5 s on a Google
+TV Streamer. No crypto is written here: the page only seals the passphrase to
+the TV, as it seals a config. Any age tool (`age -d`) opens the file on a
+computer, and a file re-encrypted with `age -p` (binary or `-a` armoured)
+restores, as long as its work factor is at most 18; a higher one is refused,
+which caps the memory a file can make the TV use at 256 MiB.
+
+**Passphrase.** Typed on the phone, never with the remote. At least 15
+characters, counted as Unicode code points, at most 1024, no composition rules
+(NIST SP 800-63B-4). It isn't normalised, so the same bytes open it in any age
+tool. *Suggest one* makes 20 characters from 32 (100 random bits) with
+`crypto.getRandomValues`. Nobody can recover a lost passphrase.
+
+**Making a backup.**
+
+1. The page seals `{"action":"backup","passphrase"}` to the session key and
+   shows a 6-digit code: the first 4 bytes of SHA-512 of that request's
+   one-time public key, modulo 10^6. The TV computes the same code from the
+   sealed request.
+2. The TV shows the code and the phone's address, with focus on
+   **Don't allow**. Matching codes show that this request came from your phone,
+   not another device that copied the session code.
+3. On **Allow** the TV builds the backup, checks it, encrypts it and forgets
+   the passphrase. The page offers it at `/<code>/backup?id=N`
+   (`Content-Disposition: attachment`, `tv-router-backup-YYYY-MM-DD.age`), at
+   most 5 downloads, only while the session is open.
+
+**Restoring.** The page seals `{"action":"restore","passphrase","file"}` (the
+file base64, at most 256 KiB). The TV decrypts it (one at a time), checks it
+strictly (format and version, unknown fields refused, every config through the
+config parser, country codes, at most 1 + 4 configs per country, app and site
+names, blocking levels 0 to 2, known setting names only, 1 MiB at most), then
+shows what it holds: when and with which version it was made, countries and
+config counts, apps and routes. No key material is shown. Nothing changes
+before **Restore** (focus on **Don't restore**). Restore replaces everything:
+countries not in the backup are removed, and routing restarts if it's on.
+Five wrong passphrases end the session.
+
+Threat model, beyond the table above:
+
+| Attacker | Outcome |
+|---|---|
+| Someone who gets the backup file | Needs the passphrase; each guess costs a scrypt run (256 MiB, seconds). Use a long or suggested passphrase. |
+| A listener who copies the code and asks for a backup | The TV shows a code its phone page doesn't show, and the backup is made only after **Allow**. The download needs that request's id and the session code. |
+| A listener who sends a backup to restore | Gets the restore summary in front of you, and nothing changes without **Restore**. |
+| An active man-in-the-middle while you back up | **Not prevented**, as for a config: a changed page can send your passphrase elsewhere and download the file too. Same limits: 10 minutes while you watch. If you suspect it, make a new backup with a new passphrase and revoke the keys. |
+
+The decrypted backup is in the app's memory only between the check and your
+answer.
+
 ## Tests
 
 `golib/phonesend/phonesend_test.go` (run with `-race`) seals uploads exactly as

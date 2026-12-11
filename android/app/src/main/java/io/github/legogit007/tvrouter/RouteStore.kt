@@ -56,6 +56,15 @@ class RouteStore(private val dir: File) {
         check(tmp.renameTo(appsFile)) { "could not save app list" }
     }
 
+    /** Replaces the app list and every route at once (restoring a backup). */
+    fun replaceAll(apps: List<String>, routes: Map<String, String>) = synchronized(lock) {
+        val clean = routes.mapValues { ConfigStore.checkCountry(it.value) }
+        writeApps(apps)
+        val tmp = File(file.parentFile, "routes.conf.tmp")
+        tmp.writeText(clean.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}\n" })
+        check(tmp.renameTo(file)) { "could not save routes" }
+    }
+
     /** country == null removes the app's route. */
     fun set(pkg: String, country: String?) = synchronized(lock) {
         val m = read().toMutableMap()

@@ -15,6 +15,13 @@ how things work.
   the release's `SHA256SUMS`, and it's signed with the release certificate.
   Android asks once to let TV Router install apps. "Check daily" is off by
   default; PRIVACY.md lists the requests.
+- Back up with phone (Countries): save your countries, WireGuard keys, apps,
+  blocking levels, allowed sites and settings to a file on your phone, or
+  restore one. You choose a passphrase on the phone (at least 15 characters);
+  the TV encrypts the backup with it in the standard age format (scrypt), so
+  the file opens only with that passphrase, also with the age tool on a
+  computer. A backup is made only after Allow on the TV, with a code to compare
+  with the phone, and a restore shows what it holds and waits for Restore.
 
 ## [0.19.1] - 2026-12-11
 
