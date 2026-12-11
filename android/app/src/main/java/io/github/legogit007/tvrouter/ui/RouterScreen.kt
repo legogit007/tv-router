@@ -123,9 +123,14 @@ private fun rememberScreenReaderOn(): Boolean {
 
 internal val LocalScreenReader = compositionLocalOf { false }
 
+/**
+ * [start]: the pane to show when the screen opens, with nothing focused. Null
+ * in the app, which focuses Get started or the first app (below); previews
+ * use it to show each pane.
+ */
 @Composable
-private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions) {
-    var selected by remember { mutableStateOf<Dest>(Dest.Routing) }
+internal fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () -> List<String>, actions: UiActions, start: Dest? = null) {
+    var selected by remember { mutableStateOf(start ?: Dest.Routing) }
 
     /**
      * The destination the right pane shows. Follows [selected], but after an
@@ -140,7 +145,7 @@ private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () 
      * BrowseSupportFragment (an empty pane while the headers scroll, the real
      * one once they stop).
      */
-    var shown by remember { mutableStateOf<Dest>(Dest.Routing) }
+    var shown by remember { mutableStateOf(start ?: Dest.Routing) }
 
     /** An Up/Down key is down in the left list: its focus move shows the pane a frame later. */
     var keyMove by remember { mutableStateOf(false) }
@@ -255,7 +260,10 @@ private fun RouterScreenContent(state: UiState, stats: () -> LiveStats, log: () 
     LaunchedEffect(state.loaded, windowFocused) {
         if (!state.loaded || !windowFocused || focusedOnce) return@LaunchedEffect
         withFrameNanos {}
-        if (showGetStarted) {
+        if (start != null) {
+            // A preview: keep its pane. Focusing the row would let the list's
+            // focus restorer move focus, and the pane, to the first app.
+        } else if (showGetStarted) {
             selected = Dest.GetStarted
             tryFocus(row(Dest.GetStarted))
         } else {

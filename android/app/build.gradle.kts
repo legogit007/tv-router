@@ -69,6 +69,24 @@ android {
         buildConfig = true
     }
 
+    // Screenshot tests of the screen's previews (src/screenshotTest), rendered
+    // on the JVM with Android's layout renderer, no TV or emulator needed.
+    // Setup per developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites
+    // (AGP 9.5.0-alpha03 or later; experimental). Engine 0.0.1-alpha17: newest on
+    // Google Maven (2026-10-30). Record: ./gradlew updateDebugScreenshotTestDefaultTestSuite;
+    // check: ./gradlew testDebugScreenshotTestDefaultTestSuite (docs/building.md).
+    testOptions {
+        screenshotTests.create("screenshotTest") {
+            engineVersion = "0.0.1-alpha17"
+            targetVariants.add("debug")
+            dependencies {
+                implementation(project.dependencies.platform("androidx.compose:compose-bom:2026.11.01"))
+                implementation("androidx.compose.ui:ui-tooling")
+                implementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha17")
+            }
+        }
+    }
+
     compileOptions {
         // Built-in Kotlin takes its jvmTarget from targetCompatibility.
         sourceCompatibility = JavaVersion.VERSION_17
