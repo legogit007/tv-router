@@ -335,7 +335,6 @@
     <string name="backup_phone">Back up with phone</string>
     <string name="backup_phone_hint">Save your setup on your phone, or restore it</string>
     <string name="backup_phone_info">Shows a QR code. On the phone, choose a passphrase and the TV saves your countries, keys, apps and settings in a file only that passphrase opens. Or send a backup file to restore it here.</string>
-    <string name="backup_nothing">Add a country first: there\'s nothing to back up yet. You can still restore a backup once a country is added.</string>
     <string name="backup_step2_title">2. Make a backup, or restore one</string>
     <string name="backup_step2">To back up, choose a passphrase on the phone and allow it here. To restore, choose the backup file and its passphrase on the phone, then choose Restore here.</string>
     <string name="backup_encrypted">Your passphrase is encrypted on the phone before it is sent. The TV encrypts the backup with it (age, scrypt), so the file is never readable without the passphrase. Nobody can recover a lost passphrase.</string>
@@ -360,7 +359,8 @@
     <string name="restore_dont">Don\'t restore</string>
     <string name="restore_done">Backup restored.</string>
     <string name="restore_done_phone">The TV now has the backup\'s countries, apps and settings.</string>
-    <string name="restore_failed">Couldn\'t restore: %1$s. Nothing was changed if the check failed.</string>
+    <string name="restore_failed">Couldn\'t restore: %1$s. The TV kept its previous setup.</string>
+    <string name="restore_failed_partly">Couldn\'t restore everything: %1$s. Check your countries and apps.</string>
     <string name="restore_not_done">Not restored. Nothing changed.</string>
     <string name="phone_send_info">Shows a QR code. Open it on a phone on the same Wi-Fi and send a WireGuard config. Nothing is saved until you choose Import on the TV.</string>
     <string name="speed_test_info">Downloads 10 MB through each country, one at a time. The result shows under the country.</string>

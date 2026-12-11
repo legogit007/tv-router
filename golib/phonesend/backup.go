@@ -33,8 +33,10 @@ import (
 const (
 	// MaxBackupBody: a sealed restore upload (base64 of a backup file of at
 	// most maxBackupFile bytes, plus the passphrase and the box).
-	MaxBackupBody = 512 * 1024
-	maxBackupFile = 256 * 1024
+	MaxBackupBody = 3 << 20
+	// maxBackupFile fits any backup of at most maxBackupPlain, also armoured
+	// (age -a: base64 adds a third, plus line ends and the header).
+	maxBackupFile = 3 << 19
 	// maxBackupPlain bounds the decrypted backup (a real one is a few KB).
 	maxBackupPlain = 1 << 20
 
@@ -161,7 +163,7 @@ func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
 		}
 	}
 	for p, cc := range b.Routes {
-		if len(p) > 255 || !pkgName.MatchString(p) || !country.MatchString(cc) {
+		if len(p) > 255 || !pkgName.MatchString(p) || len(b.Countries[cc]) == 0 {
 			return nil, nil, formError("The backup has an app route TV Router doesn't accept.")
 		}
 	}
@@ -320,6 +322,10 @@ func (r *Receiver) SealBackup(payloadJSON string) (err error) {
 }
 
 func sealBackup(payload []byte, pass string) ([]byte, error) {
+	// Only what the TV can restore: the same checks and limits.
+	if len(payload) > maxBackupPlain {
+		return nil, formError("This backup has nothing to restore, or more than TV Router keeps.")
+	}
 	if _, _, err := checkBackup(payload); err != nil {
 		return nil, err
 	}
@@ -338,6 +344,9 @@ func sealBackup(payload []byte, pass string) ([]byte, error) {
 	}
 	if err := w.Close(); err != nil {
 		return nil, err
+	}
+	if out.Len() > maxBackupFile {
+		return nil, formError("This backup has nothing to restore, or more than TV Router keeps.")
 	}
 	return out.Bytes(), nil
 }

@@ -193,13 +193,18 @@ class PhoneImport(
     fun stop() = receiver.stop()
 
     /**
-     * After Allow: encrypts [json] (Backup.build) with the phone's passphrase
-     * so the phone can download it. Slow (scrypt, seconds): worker thread.
-     * Throws if it couldn't.
+     * After Allow: encrypts the backup [build] makes with the phone's
+     * passphrase so the phone can download it. Slow (scrypt, seconds): worker
+     * thread. Throws if it couldn't, after telling the phone.
      */
-    fun sealBackup(json: String) {
+    fun sealBackup(build: () -> String) {
         try {
-            receiver.sealBackup(json)
+            receiver.sealBackup(build())
+        } catch (e: Exception) {
+            // Answers the phone if the TV failed before sealing (a no-op if
+            // sealBackup already did).
+            resolve(Phonesend.StateFailed, e.message.orEmpty())
+            throw e
         } finally {
             synchronized(this) { pending = null }
         }

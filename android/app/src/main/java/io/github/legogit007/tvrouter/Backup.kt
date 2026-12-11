@@ -47,6 +47,13 @@ object Backup {
         )
     }
 
+    /** The limits the Go side checks (phonesend.checkBackup). */
+    private const val MAX_LEVELS = 1000
+    private const val MAX_ALLOWED = 5000
+
+    /** A restore failed; [rolledBack] says whether the TV's previous setup was put back. */
+    class RestoreFailed(message: String, val rolledBack: Boolean, cause: Throwable?) : Exception(message, cause)
+
     /** Builds the backup's JSON. Worker thread: reads every config. */
     fun build(ctx: Context): String {
         val store = ConfigStore(ctx)
@@ -54,9 +61,11 @@ object Backup {
         for (cc in store.countries()) {
             countries.put(cc, JSONArray(listOf(store.get(cc)) + store.spares(cc)))
         }
-        require(countries.length() > 0) { "there are no countries to back up" }
+        require(countries.length() > 0) { "There's nothing to back up yet: add a country first." }
         val routes = RouteStore(ctx)
-        val (levels, home) = Blocking.levelsForBackup(ctx)
+        val (levels, home) = Blocking.levelsForBackup(ctx).let { (l, h) ->
+            l.entries.take(MAX_LEVELS).associate { it.toPair() } to h.entries.take(MAX_LEVELS).associate { it.toPair() }
+        }
         return JSONObject()
             .put("format", phonesend.Phonesend.BackupFormat)
             .put("version", phonesend.Phonesend.BackupVersion)
@@ -64,7 +73,8 @@ object Backup {
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("countries", countries)
             .put("apps", JSONArray(routes.added()))
-            .put("routes", JSONObject(routes.read() as Map<*, *>))
+            // Only routes to a country in the backup (the Go check refuses others).
+            .put("routes", JSONObject(routes.read().filterValues { countries.has(it) } as Map<*, *>))
             .put(
                 "settings",
                 JSONObject()
@@ -79,7 +89,7 @@ object Backup {
             )
             .put("blockLevels", JSONObject(levels as Map<*, *>))
             .put("homeLevels", JSONObject(home as Map<*, *>))
-            .put("allowed", JSONArray(Blocking.allowed(ctx)))
+            .put("allowed", JSONArray(Blocking.allowed(ctx).takeLast(MAX_ALLOWED)))
             .toString()
     }
 
@@ -87,29 +97,62 @@ object Backup {
      * Replaces this TV's countries, apps and settings with the backup's
      * ([json], already checked by phonesend.CheckBackup). Every config is
      * checked again before anything changes; countries not in the backup are
-     * removed. Worker thread.
+     * removed. If writing fails part way, the previous setup is written back.
+     * Worker thread. Throws [RestoreFailed].
      */
     fun restore(ctx: Context, json: String) {
-        val o = JSONObject(json)
+        try {
+            check(json)
+        } catch (e: Exception) {
+            throw RestoreFailed(e.message ?: e.javaClass.simpleName, rolledBack = true, cause = e)
+        }
+        // The setup as it is, to put back if writing fails (none on a TV
+        // without countries: nothing to lose).
+        val before = runCatching { build(ctx) }.getOrNull()
+        try {
+            apply(ctx, json)
+        } catch (e: Exception) {
+            val rolledBack = before != null && runCatching { apply(ctx, before) }.isSuccess
+            throw RestoreFailed(e.message ?: e.javaClass.simpleName, rolledBack, e)
+        } finally {
+            // While routing runs, apply what's stored now: the blocking switch
+            // and lists, then the VPN, which the service rebuilds without a
+            // gap with the stored apps, countries, keys and levels.
+            RouterVpnService.router?.let { Blocking.apply(ctx, it) }
+            RouterVpnService.restartIfRunning(ctx, "Restored a backup")
+        }
+    }
+
+    private fun configs(o: JSONObject): Map<String, List<String>> {
         val c = o.getJSONObject("countries")
-        val configs = c.keys().asSequence().associateWith { cc ->
+        return c.keys().asSequence().associateWith { cc ->
             val a = c.getJSONArray(cc)
             List(a.length()) { a.getString(it) }
         }
+    }
+
+    /** Checks every config before anything changes. */
+    private fun check(json: String) {
+        val configs = configs(JSONObject(json))
         require(configs.isNotEmpty()) { "the backup has no countries" }
         for ((cc, list) in configs) {
             ConfigStore.checkCountry(cc)
             require(list.isNotEmpty() && list.size <= 1 + ConfigStore.MAX_SPARES) { "$cc: wrong number of configs" }
             list.forEach { tvroute.Tvroute.validateConfig(it) }
         }
+    }
 
+    private fun apply(ctx: Context, json: String) {
+        val o = JSONObject(json)
+        val configs = configs(o)
+        // New configs first, then the countries the backup doesn't have.
         val store = ConfigStore(ctx)
-        for (cc in store.countries() - configs.keys) store.delete(cc)
         for ((cc, list) in configs) {
             store.put(cc, list.first())
             store.deleteSpares(cc)
             list.drop(1).forEach { store.addSpare(cc, it) }
         }
+        for (cc in store.countries() - configs.keys) store.delete(cc)
 
         fun strings(key: String) = o.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         fun ints(key: String) = o.optJSONObject(key)?.let { m -> m.keys().asSequence().associateWith { m.getInt(it) } }.orEmpty()
@@ -131,11 +174,5 @@ object Backup {
         if (has(LOCAL)) LocalNetwork.setEnabled(ctx, s.getBoolean(LOCAL))
         if (has(SHOW_ALL)) AppCatalog(ctx).setShowAll(s.getBoolean(SHOW_ALL))
         if (has(UPDATE_DAILY)) Updater.setDaily(ctx, s.getBoolean(UPDATE_DAILY))
-
-        // While routing runs, apply all of it: the blocking switch and lists,
-        // then the VPN, which the service rebuilds without a gap with the
-        // restored apps, countries, keys and levels.
-        RouterVpnService.router?.let { Blocking.apply(ctx, it) }
-        RouterVpnService.restartIfRunning(ctx, "Restored a backup")
     }
 }

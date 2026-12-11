@@ -149,7 +149,7 @@ tool. *Suggest one* makes 20 characters from 32 (100 random bits) with
    most 5 downloads, only while the session is open.
 
 **Restoring.** The page seals `{"action":"restore","passphrase","file"}` (the
-file base64, at most 256 KiB). The TV decrypts it (one at a time), checks it
+file base64, at most 1.5 MiB). The TV decrypts it (one at a time), checks it
 strictly (format and version, unknown fields refused, every config through the
 config parser, country codes, at most 1 + 4 configs per country, app and site
 names, blocking levels 0 to 2, known setting names only, 1 MiB at most), then
@@ -157,6 +157,7 @@ shows what it holds: when and with which version it was made, countries and
 config counts, apps and routes. No key material is shown. Nothing changes
 before **Restore** (focus on **Don't restore**). Restore replaces everything:
 countries not in the backup are removed, and routing restarts if it's on.
+If writing fails part way, the TV writes its previous setup back.
 Five wrong passphrases end the session.
 
 Threat model, beyond the table above:

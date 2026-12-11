@@ -33,8 +33,7 @@ func startBackupTest(t *testing.T) (*Receiver, *fakeEvents, string, *http.Client
 	t.Helper()
 	ev := newFake()
 	r := NewReceiver(ev)
-	r.backup = true
-	out, err := r.start("127.0.0.1", 60, true)
+	out, err := r.start("127.0.0.1", 60, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +297,7 @@ func TestCheckBackupRefuses(t *testing.T) {
 		"newer version":  strings.Replace(good, `"version":1`, `"version":2`, 1),
 		"unknown field":  strings.Replace(good, `"format"`, `"extra":1,"format"`, 1),
 		"bad country":    strings.Replace(good, `"UK":`, `"U1":`, 1),
+		"route, no such": strings.Replace(good, `"in.startv.hotstar":"IN"`, `"in.startv.hotstar":"US"`, 1),
 		"bad setting":    strings.Replace(good, `"blocking"`, `"somethingNew"`, 1),
 		"bad app":        strings.Replace(good, `"in.startv.hotstar"]`, `"../etc"]`, 1),
 		"bad site":       strings.Replace(good, `"example.com"`, `"Example .com"`, 1),

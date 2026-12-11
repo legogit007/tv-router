@@ -261,6 +261,7 @@ object Blocking {
     }
 
     /** Replaces your allowed sites with [names] (restoring a backup). Worker thread. */
+    @Synchronized
     fun replaceAllowed(ctx: Context, names: List<String>) {
         val next = names.fold(emptyList<String>()) { acc, n -> withAllowed(acc, n, true) }
         val d = dir(ctx).apply { mkdirs() }

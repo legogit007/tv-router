@@ -147,21 +147,18 @@ type Info struct {
 // on a random port for ttlSec seconds and returns Info as JSON.
 func (r *Receiver) Start(lanIP string, ttlSec int) (out string, err error) {
 	defer recoverTo(&err)
-	return r.start(lanIP, ttlSec, false)
+	return r.start(lanIP, ttlSec, false, false)
 }
 
 // StartBackup is Start for a backup session: the phone page makes a backup
 // of the TV's setup or restores one (backup.go) instead of sending a config.
 func (r *Receiver) StartBackup(lanIP string, ttlSec int) (out string, err error) {
 	defer recoverTo(&err)
-	r.mu.Lock()
-	r.backup = true
-	r.mu.Unlock()
-	return r.start(lanIP, ttlSec, false)
+	return r.start(lanIP, ttlSec, false, true)
 }
 
 // start: tests pass allowLoopback to listen on 127.0.0.1.
-func (r *Receiver) start(lanIP string, ttlSec int, allowLoopback bool) (string, error) {
+func (r *Receiver) start(lanIP string, ttlSec int, allowLoopback, backup bool) (string, error) {
 	ip, err := netip.ParseAddr(lanIP)
 	if err != nil || (!ip.IsPrivate() && (!allowLoopback || !ip.IsLoopback())) {
 		return "", errors.New("the TV has no private home-network address (connect it to Wi-Fi or Ethernet)")
@@ -174,6 +171,7 @@ func (r *Receiver) start(lanIP string, ttlSec int, allowLoopback bool) (string, 
 	if r.srv != nil || r.stopped {
 		return "", errors.New("already started")
 	}
+	r.backup = backup
 
 	tok := make([]byte, tokenBytes)
 	if _, err := rand.Read(tok); err != nil {
@@ -542,11 +540,15 @@ func (r *Receiver) noteOpened(from string) {
 	if first {
 		r.opened[from] = true
 	}
+	page := "Send from phone"
+	if r.backup {
+		page = "Back up with phone"
+	}
 	r.mu.Unlock()
 	if !first {
 		return
 	}
-	r.logf("Phone %s opened the Send from phone page.", from)
+	r.logf("Phone %s opened the %s page.", from, page)
 	func() {
 		defer func() { _ = recover() }()
 		r.ev.Opened(from)

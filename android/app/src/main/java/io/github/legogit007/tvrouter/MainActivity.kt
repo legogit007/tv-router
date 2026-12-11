@@ -976,10 +976,6 @@ class MainActivity :
             notice(getString(R.string.phone_no_lan))
             return
         }
-        if (phoneBackup && store.countries().isEmpty()) {
-            notice(getString(R.string.backup_nothing))
-            return
-        }
         lateinit var session: PhoneImport
         session = PhoneImport(
             this,
@@ -1050,7 +1046,7 @@ class MainActivity :
         state = state.copy(phone = state.phone?.copy(ask = null, working = true, message = null))
         worker.execute {
             val msg = try {
-                session.sealBackup(Backup.build(this))
+                session.sealBackup { Backup.build(this) }
                 append("Made an encrypted backup for the phone to save.")
                 getString(R.string.backup_made)
             } catch (e: Exception) {
@@ -1078,10 +1074,11 @@ class MainActivity :
                 append("Restored a backup from the phone: ${p.summary.countries.keys.joinToString(", ")}.")
                 session?.resolve(Phonesend.StateImported, getString(R.string.restore_done_phone))
                 getString(R.string.restore_done)
-            } catch (e: Exception) {
+            } catch (e: Backup.RestoreFailed) {
                 append("Restore failed: ${e.message}")
-                session?.resolve(Phonesend.StateFailed, e.message ?: "")
-                getString(R.string.restore_failed, e.message ?: "")
+                val m = getString(if (e.rolledBack) R.string.restore_failed else R.string.restore_failed_partly, e.message ?: "")
+                session?.resolve(Phonesend.StateFailed, m)
+                m
             }
             main.post {
                 state = state.copy(phone = state.phone?.copy(working = false, message = msg))

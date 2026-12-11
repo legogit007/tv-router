@@ -450,7 +450,7 @@
   // file comes back to this phone.
   function backupPage() {
     var MIN = 15;
-    var MAX_FILE = 262144;
+    var MAX_FILE = 1572864;
     var pass1 = $('pass1');
     var pass2 = $('pass2');
     var passHint = $('pass-hint');

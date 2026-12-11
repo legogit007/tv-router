@@ -92,7 +92,7 @@ func startTest(t *testing.T, ttl int) (*Receiver, *fakeEvents, Info, *http.Clien
 	t.Helper()
 	ev := newFake()
 	r := NewReceiver(ev)
-	out, err := r.start("127.0.0.1", ttl, true)
+	out, err := r.start("127.0.0.1", ttl, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestStopIdempotentAndNoRestart(t *testing.T) {
 	if got := <-ev.stopped; got == "" {
 		t.Fatal("no reason")
 	}
-	if _, err := r.start("127.0.0.1", 60, true); err == nil {
+	if _, err := r.start("127.0.0.1", 60, true, false); err == nil {
 		t.Fatal("a stopped receiver must not start again")
 	}
 }
