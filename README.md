@@ -16,9 +16,9 @@
 
 <p>
   <a href="https://github.com/legogit007/tv-router/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/legogit007/tv-router/ci.yml?branch=main&label=CI&style=flat-square" alt="CI status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--only-163A6B?style=flat-square" alt="Licence: GPL-3.0-only"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--only-0E3B43?style=flat-square" alt="Licence: GPL-3.0-only"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/legogit007/tv-router"><img src="https://img.shields.io/ossf-scorecard/github.com/legogit007/tv-router?label=OpenSSF%20Scorecard&style=flat-square" alt="OpenSSF Scorecard"></a>
-  <img src="https://img.shields.io/badge/Android%20TV-10%2B-163A6B?style=flat-square" alt="Android TV 10 or later">
+  <img src="https://img.shields.io/badge/Android%20TV-10%2B-0E3B43?style=flat-square" alt="Android TV 10 or later">
 </p>
 
 </div>
