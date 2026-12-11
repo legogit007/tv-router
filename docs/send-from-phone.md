@@ -45,7 +45,8 @@ as published on npm and allowed by a CSP hash.
   sent to a server (RFC 3986 §3.5), so the key in `#k=` never crosses the
   network in a request. The page also carries the key in `data-key`, for an
   address typed by hand.
-- If `#k=` and `data-key` differ, the page refuses to send. If TweetNaCl or
+- If `#k=` and `data-key` differ, the page refuses to send. (This guards
+  against a changed key only, not a changed page: see the threat model.) If TweetNaCl or
   `getRandomValues` is missing, it says the browser can't encrypt.
 - For each upload the page makes a new key pair and a 24-byte random nonce and
   seals the JSON `{"country","config"}` with `nacl.box` (X25519,
@@ -68,7 +69,7 @@ routing** (a planted config would send apps through someone else's server).
 | Another device on the network, guessing | Needs the 128-bit code. Ten bad requests end the session. |
 | A listener who copies the code and sends its own config | Possible, because the code and the page's public key cross the network. The TV shows the sender's address, the country, the server and the tunnel address, and stores nothing without **Import**. Only import a file you just sent. |
 | A website open on the phone (CSRF, DNS rebinding) | Needs the code. `Host` must equal the TV's `ip:port`, and a foreign `Origin` or `Sec-Fetch-Site` is refused. |
-| An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere. Mitigations: the page refuses to send if its key differs from the `#k=` key in the QR code, the TV's confirmation shows the endpoint, and the window is 10 minutes while you watch. If you suspect this, revoke the WireGuard key where it was created. |
+| An active man-in-the-middle on the network (ARP spoofing, a compromised router) while you send | **Not prevented.** It can serve a changed page that sends the file elsewhere, and a changed page can also leave out the check that compares its key with the `#k=` key, because that check is part of the page it serves over plain HTTP. So the key check only catches an attacker that swaps the key and leaves the script alone. What limits this attack: the window is 10 minutes while you watch, and the TV's confirmation shows the endpoint, address and sender, so a config swapped for another can be spotted before **Import**. Nothing on the TV can tell if the file was also copied. If you suspect this, revoke the WireGuard key where it was created. |
 | Someone who can see the TV screen | Gets the code and the key, but still needs **Import** on the TV. |
 | Another app on the TV | Can connect like a LAN device, with the same code requirement. Can't read the config store, which is app-private and encrypted with a Keystore key. |
 

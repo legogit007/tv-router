@@ -34,6 +34,15 @@ Every app you don't choose keeps your normal connection, untouched.
   Keystore key.
 - **No silent fallback.** If a country can't connect, its apps get no network
   rather than leaking onto your home connection.
+- **One gap to know about.** While TV Router itself isn't running (the TV is
+  still starting up, TV Router is being updated, or it crashed or was
+  force-stopped), Android has no VPN to send routed apps to, so they use your
+  normal connection until routing starts again. TV Router restarts routing
+  after boot, after an update and after a crash, and a background check runs
+  about every 15 minutes (the shortest interval Android allows for it, and
+  Android may run it later) in case all of those miss. Android's *Always-on
+  VPN* with *Block connections without VPN* closes the gap fully, where your
+  TV offers it, but then every app without a country loses its internet too.
 - **Spares that take over.** A country can hold up to four spare configs. If its
   server stops answering, its apps move to the next one by themselves.
 - **Tracker and ad blocking.** DNS, TLS and QUIC names are checked against the

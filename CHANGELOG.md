@@ -7,6 +7,26 @@ how things work.
 
 ## [Unreleased]
 
+### Security
+- A routed app could occasionally have its DNS lookups (or a new connection)
+  follow another app's route, out the normal connection or another country,
+  when Android gave it a local port that app had just used. The router now
+  checks the owner again whenever a port may have changed hands.
+- Go 1.27.5 and `golang.org/x/net` 0.64.0, with this month's Go security fixes
+  (several reach the Send from phone server).
+- Automatic list downloads (unsigned) are refused when their version is dated in
+  the future, so a made-up version can't outrank later lists.
+- Strict mode now notices a routed app gaining location access within about 30
+  seconds, not only when the TV Router screen is open.
+- A network security configuration replaces `usesCleartextTraffic`, which
+  Android plans to deprecate.
+
+### Changed
+- README explains the short gap while TV Router isn't running (boot, update,
+  crash); PRIVACY.md lists the notification and app-list permissions and drops
+  one the app never asked for; the Send from phone threat model no longer
+  overstates the page's key check.
+
 ## [0.19.0] - 2026-12-06
 
 ### Changed

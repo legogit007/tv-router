@@ -48,6 +48,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
 )
@@ -332,8 +333,45 @@ func InstallDownloaded(src, dir string) (string, error) {
 		if err := copyFile(filepath.Join(src, n), filepath.Join(staging, n)); err != nil {
 			return "", fmt.Errorf("%s: %w", n, err)
 		}
+		// Downloads carry no signature, and an update is used for as long
+		// as its version is above the APK's: a copy dated in the future
+		// would outrank every later list, downloaded or built in. HaGeZi's
+		// version is the list's UTC time, YYYY.MMDD.HHMM.n (its header's
+		// "Last modified" line says the same time).
+		if n == DoHIPs {
+			continue // takes Pro's version
+		}
+		v := FileVersion(staging, n)
+		at, ok := versionTime(v)
+		if !ok {
+			return "", fmt.Errorf("%s: version %q is not a date", n, v)
+		}
+		if at.After(now().Add(maxAhead)) {
+			return "", fmt.Errorf("%s: version %s is dated in the future", n, v)
+		}
 	}
 	return commit(staging, dir, HaGeZi(), true)
+}
+
+// maxAhead is how far past the TV's clock a downloaded list's version may
+// be dated: room for time zones and a TV clock a little behind.
+const maxAhead = 36 * time.Hour
+
+// now is the clock InstallDownloaded checks versions against (tests set it).
+var now = time.Now
+
+// versionTime reads the date and UTC time at the front of a version such
+// as "2026.1118.1537.32" (YYYY.MMDD.HHMM.n).
+func versionTime(v string) (time.Time, bool) {
+	p := strings.Split(v, ".")
+	if len(p) < 3 || len(p[0]) != 4 || len(p[1]) != 4 || len(p[2]) != 4 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse("2006.0102.1504", p[0]+"."+p[1]+"."+p[2])
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // commit checks the lists names in staging and, if any is newer than the
