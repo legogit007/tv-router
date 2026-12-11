@@ -4,6 +4,7 @@
 //   swiftc -O -parse-as-library branding/LogoGeometry.swift branding/logo.swift -o /tmp/tvr-logo
 //   LEXEND_TTF=/path/to/Lexend[wght].ttf /tmp/tvr-logo .   # run from the repository root
 //   (add a second argument, a folder, to also write mask previews to check by eye)
+//   The TV banners also need cwebp: brew install webp
 //
 // The wordmark is Lexend SemiBold (SIL Open Font License 1.1), turned into
 // outlines so the SVGs need no font. Set LEXEND_TTF to the variable font file,
@@ -25,6 +26,18 @@ func context(_ w: Int, _ h: Int) -> CGContext {
 func savePNG(_ c: CGContext, _ path: String) {
     let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(d, c.makeImage()!, nil); CGImageDestinationFinalize(d)
+}
+// ImageIO can't write WebP, so the PNG goes through cwebp (Homebrew: webp).
+// Lossless keeps every pixel; the banners are about a third of the PNG size.
+func saveWebP(_ c: CGContext, _ path: String) {
+    let png = NSTemporaryDirectory() + UUID().uuidString + ".png"
+    savePNG(c, png)
+    defer { try? FileManager.default.removeItem(atPath: png) }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    p.arguments = ["cwebp", "-quiet", "-lossless", "-z", "9", "-exact", "-metadata", "none", png, "-o", path]
+    try! p.run(); p.waitUntilExit()
+    precondition(p.terminationStatus == 0, "cwebp failed for \(path); install it with `brew install webp`")
 }
 func write(_ s: String, _ path: String) {
     try! FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -169,7 +182,7 @@ func fillRulesAgree() -> Bool {
 
         // TV banner, every density (xhdpi is 320 x 180).
         for (dir, k) in [("mdpi", 0.5), ("hdpi", 0.75), ("xhdpi", 1.0), ("xxhdpi", 1.5), ("xxxhdpi", 2.0)] as [(String, CGFloat)] {
-            savePNG(drawBanner(k), "\(res)/mipmap-\(dir)/banner.png")
+            saveWebP(drawBanner(k), "\(res)/mipmap-\(dir)/banner.webp")
         }
 
         // SVG masters.

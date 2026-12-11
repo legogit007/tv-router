@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Lint runs with every check on and warnings as errors (build.gradle.kts).
+     Each entry below turns a check down, with the reason. -->
 <lint>
     <!-- androidx.lifecycle's bundled lint checks are built for an older lint
          API and are skipped. They only cover lifecycle "whenStarted" and
@@ -7,4 +9,22 @@
     <!-- TV app: native code is ARM-only on purpose (Android TV devices are ARM;
          see abiFilters in build.gradle.kts). ChromeOS isn't a target. -->
     <issue id="ChromeOsAbiSupport" severity="ignore" />
+    <!-- "A newer version is available" depends on the day lint runs, not on
+         the change being checked: as errors, any upstream release would fail
+         every build until someone bumps it. Dependabot proposes the updates
+         (.github/dependabot.yml). Still listed in the report. -->
+    <issue id="GradleDependency" severity="informational" />
+    <issue id="NewerVersionAvailable" severity="informational" />
+    <issue id="AndroidGradlePluginVersion" severity="informational" />
+    <!-- Off by default. It matters for libraries and apps near the 64K method
+         limit; the release build has about 19,000 method references. Many
+         Kotlin features need these accessors, and R8 removes them from the
+         release build, so widening private members would buy nothing. -->
+    <issue id="SyntheticAccessor" severity="ignore" />
+    <!-- Off by default, and meant for auditing app size: it can't tell
+         strings that merely share English text from the same string. These
+         have different jobs ("Off" for routing, a single app, location
+         checks; "Done" as a label and as a screen-reader description), so
+         each keeps its own key and its own context for translators. -->
+    <issue id="DuplicateStrings" severity="ignore" />
 </lint>
