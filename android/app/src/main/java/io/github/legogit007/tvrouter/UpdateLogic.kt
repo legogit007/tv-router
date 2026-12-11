@@ -63,6 +63,13 @@ object UpdateLogic {
             return false
         }
         val host = u.host?.lowercase(Locale.ROOT) ?: return false
+        // The connection is opened with java.net.URL: both parsers must see the same host.
+        val opened = try {
+            java.net.URL(url).host.lowercase(Locale.ROOT)
+        } catch (_: Exception) {
+            return false
+        }
+        if (opened != host) return false
         if (!"https".equals(u.scheme, ignoreCase = true) || u.rawUserInfo != null) return false
         if (u.port != -1 && u.port != 443) return false
         return host == "github.com" || host == "api.github.com" || host.endsWith(".githubusercontent.com")

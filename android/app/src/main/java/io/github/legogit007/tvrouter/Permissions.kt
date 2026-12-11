@@ -53,7 +53,13 @@ object Permissions {
             }
             Declared(
                 name = name,
-                granted = flags.getOrElse(i) { 0 } and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0,
+                // Install unknown apps is allowed in Settings, as an app op:
+                // canRequestPackageInstalls (API 26) gives the answer.
+                granted = if (name == "android.permission.REQUEST_INSTALL_PACKAGES") {
+                    Updater.canInstall(ctx)
+                } else {
+                    flags.getOrElse(i) { 0 } and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
+                },
                 asksUser = pi?.protection == PermissionInfo.PROTECTION_DANGEROUS,
                 onThisAndroid = pi != null
             )

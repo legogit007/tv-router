@@ -55,13 +55,16 @@ import org.json.JSONObject
  * is refused (STATUS_FAILURE_CONFLICT).
  *
  * The session asks for no extra confirmation (USER_ACTION_NOT_REQUIRED,
- * API 31). PackageInstaller.SessionParams.setRequireUserAction: an installer
- * granted REQUEST_INSTALL_PACKAGES that is "Updating itself" needs no user
- * action when the new APK targets a recent enough API (35+ on Android 17,
- * 31+ on Android 14). You still choose to install in TV Router, and
- * Android's own dialog is shown whenever Android asks for it
- * (STATUS_PENDING_USER_ACTION). Android closes TV Router to replace it;
- * BootReceiver restarts routing afterwards (MY_PACKAGE_REPLACED).
+ * API 31). PackageInstaller.SessionParams.setRequireUserAction: no user
+ * action is needed when the installer is granted REQUEST_INSTALL_PACKAGES,
+ * declares UPDATE_PACKAGES_WITHOUT_USER_ACTION (AndroidManifest.xml), is
+ * "Updating itself", and the new APK targets a recent enough API (35+ on
+ * Android 17, 31+ on Android 14). You still choose to install in TV Router,
+ * and Android's own dialog is shown whenever Android asks for it
+ * (STATUS_PENDING_USER_ACTION). If that dialog is left without an answer,
+ * the session is abandoned after [CONFIRM_WAIT_MS] once TV Router is back in
+ * front. Android closes TV Router to replace it; BootReceiver restarts
+ * routing afterwards (MY_PACKAGE_REPLACED).
  *
  * Only official release builds update this way: package
  * io.github.legogit007.tvrouter signed with the release key. Debug, e2e and
@@ -94,6 +97,9 @@ object Updater {
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val RETRY_MS = 60 * 60 * 1000L
 
+    /** After Android's confirmation was shown and TV Router is back in front, how long to wait for its answer. */
+    const val CONFIRM_WAIT_MS = 15_000L
+
     /** A newer release that passed the checks a release must pass to be offered. */
     data class Release(
         val version: String,
@@ -115,7 +121,9 @@ object Updater {
         /** Download progress 0–100, or -1 when not downloading. */
         val progress: Int = -1,
         /** Why the last check or install failed, for the screen. */
-        val error: String? = null
+        val error: String? = null,
+        /** [error] is from an install, not a check. */
+        val installFailed: Boolean = false
     )
 
     @Volatile var status = Status()
@@ -128,6 +136,12 @@ object Updater {
     @Volatile private var confirm: Intent? = null
 
     private val busy = AtomicBoolean(false)
+
+    /** The committed session waiting for Android's answer, or -1. */
+    @Volatile private var session = -1
+
+    /** Android's confirmation was started for [session]. */
+    @Volatile private var confirmShown = false
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -173,22 +187,26 @@ object Updater {
         }
     }
 
-    /** Runs a check if the daily check is on and one is due. Never throws. */
-    fun checkIfDue(ctx: Context) {
+    /**
+     * Runs a check if the daily check is on and one is due. Never throws.
+     * Returns true when a check started; [done] then runs when it ends.
+     */
+    fun checkIfDue(ctx: Context, done: (() -> Unit)? = null): Boolean {
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
-        if (!dailyEnabled(ctx) || now - p.getLong(KEY_OK, 0L) < DAY_MS || now - p.getLong(KEY_TRY, 0L) < RETRY_MS) return
-        checkNow(ctx)
+        if (!dailyEnabled(ctx) || now - p.getLong(KEY_OK, 0L) < DAY_MS || now - p.getLong(KEY_TRY, 0L) < RETRY_MS) return false
+        return checkNow(ctx, done)
     }
 
     /**
      * Asks GitHub for the latest release on its own thread, unless a check or
      * install is running. Never throws; the outcome goes to [status] and the log.
+     * Returns true when a check started; [done] then runs when it ends.
      */
-    fun checkNow(ctx: Context) {
-        if (!supported(ctx) || !busy.compareAndSet(false, true)) return
+    fun checkNow(ctx: Context, done: (() -> Unit)? = null): Boolean {
+        if (!supported(ctx) || !busy.compareAndSet(false, true)) return false
         val app = ctx.applicationContext
-        set(status.copy(phase = Phase.CHECKING, error = null, upToDate = false))
+        set(status.copy(phase = Phase.CHECKING, error = null, upToDate = false, installFailed = false))
         Thread({
             try {
                 prefs(app).edit { putLong(KEY_TRY, System.currentTimeMillis()) }
@@ -205,8 +223,12 @@ object Updater {
                 set(Status(available = status.available, error = e.message ?: e.javaClass.simpleName))
             } finally {
                 busy.set(false)
+                try {
+                    done?.invoke()
+                } catch (_: Throwable) {}
             }
         }, "update-check").apply { isDaemon = true }.start()
+        return true
     }
 
     /**
@@ -217,10 +239,12 @@ object Updater {
         val release = status.available ?: return
         if (!supported(ctx) || !canInstall(ctx) || !busy.compareAndSet(false, true)) return
         val app = ctx.applicationContext
-        set(status.copy(phase = Phase.DOWNLOADING, progress = 0, error = null))
+        set(status.copy(phase = Phase.DOWNLOADING, progress = 0, error = null, installFailed = false))
         Thread({
             val dir = File(app.cacheDir, "update")
+            var failed = false
             try {
+                abandonOwnSessions(app)
                 dir.deleteRecursively()
                 check(dir.mkdirs()) { "no space for the download" }
                 val apk = File(dir, "update.apk")
@@ -234,12 +258,29 @@ object Updater {
                 // ahead, Android closes TV Router.
             } catch (e: Exception) {
                 RouterVpnService.log("Update not installed: ${e.javaClass.simpleName}: ${e.message}")
-                set(status.copy(phase = Phase.IDLE, progress = -1, error = e.message ?: e.javaClass.simpleName))
-                busy.set(false)
+                set(status.copy(phase = Phase.IDLE, progress = -1, error = e.message ?: e.javaClass.simpleName, installFailed = true))
+                failed = true
             } finally {
+                // Clean up before another install may start in the same folder.
                 dir.deleteRecursively()
+                if (failed) busy.set(false)
             }
         }, "update-install").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Abandons sessions TV Router left open earlier (PackageInstaller.mySessions),
+     * for example when it was closed while Android waited for an answer.
+     */
+    private fun abandonOwnSessions(ctx: Context) {
+        val installer = ctx.packageManager.packageInstaller
+        for (info in installer.mySessions) {
+            try {
+                installer.abandonSession(info.sessionId)
+            } catch (_: Exception) {}
+        }
+        session = -1
+        confirmShown = false
     }
 
     /** Reads the latest release and returns it when it's newer and fit to offer, else null. */
@@ -377,9 +418,11 @@ object Updater {
                 // requires for a mutable one from API 34.
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 val result = PendingIntent.getBroadcast(ctx, id, Intent(ctx, UpdateReceiver::class.java), flags)
+                Updater.session = id
                 session.commit(result.intentSender)
             }
         } catch (e: Exception) {
+            Updater.session = -1
             try {
                 installer.abandonSession(id)
             } catch (_: Exception) {}
@@ -451,8 +494,19 @@ object Updater {
                 }
 
                 403, 429 -> {
+                    // GitHub's rate limit answers 403 or 429 with x-ratelimit-remaining 0
+                    // or a retry-after header (docs.github.com/rest "Rate limits for the
+                    // REST API"); a 403 without them may be another refusal.
+                    val limited = code == 429 || c.getHeaderField("x-ratelimit-remaining") == "0" ||
+                        c.getHeaderField("retry-after") != null
                     c.disconnect()
-                    error("GitHub is limiting requests from your network; try again in an hour")
+                    error(
+                        if (limited) {
+                            "GitHub is limiting requests from your network; try again in an hour"
+                        } else {
+                            "GitHub refused the request (HTTP $code); try again later"
+                        }
+                    )
                 }
 
                 else -> {
@@ -476,12 +530,49 @@ object Updater {
      * it's in front (an activity in front may start another; a receiver
      * mostly may not, under Android's background activity launch rules).
      */
-    fun takeConfirm(): Intent? = confirm.also { confirm = null }
+    fun takeConfirm(): Intent? = confirm?.also {
+        confirm = null
+        confirmShown = true
+    }
+
+    /**
+     * Ends the waiting session without installing: Android's confirmation
+     * didn't open, or was left without an answer ([abandonIfUnanswered]).
+     */
+    fun abandon(ctx: Context, message: String) {
+        val id = session
+        if (id != -1) {
+            try {
+                ctx.packageManager.packageInstaller.abandonSession(id)
+            } catch (_: Exception) {}
+        }
+        finished(false, message)
+    }
+
+    /**
+     * TV Router's screen is back in front after Android's confirmation was
+     * shown. If Android still hasn't answered after [CONFIRM_WAIT_MS] (the
+     * dialog was left with Home or Back), abandons the session so Install
+     * works again. An update that goes ahead closes TV Router first, and a
+     * cancel answers at once, so neither reaches this. Main thread.
+     */
+    fun abandonIfUnanswered(ctx: Context, message: String) {
+        val id = session
+        if (id == -1 || !confirmShown || confirm != null || status.phase != Phase.INSTALLING) return
+        val app = ctx.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (session == id && status.phase == Phase.INSTALLING && confirm == null) abandon(app, message)
+        }, CONFIRM_WAIT_MS)
+    }
 
     /** UpdateReceiver: the install finished without TV Router being replaced (it failed or was declined). */
     internal fun finished(ok: Boolean, message: String) {
+        if (status.phase == Phase.IDLE && session == -1) return // already ended (abandoned, then Android's answer)
+        session = -1
+        confirmShown = false
+        confirm = null
         RouterVpnService.log(if (ok) "Update installed." else "Update not installed: $message")
-        set(status.copy(phase = Phase.IDLE, progress = -1, error = if (ok) null else message))
+        set(status.copy(phase = Phase.IDLE, progress = -1, error = if (ok) null else message, installFailed = !ok))
         busy.set(false)
     }
 }
@@ -494,7 +585,9 @@ class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (val s = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                // The typed overload only from API 34, as AndroidX IntentCompat does:
+                // Android 13's has a bug that can fail to find the extra.
+                val confirm = if (Build.VERSION.SDK_INT >= 34) {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 } else {
                     @Suppress("DEPRECATION")

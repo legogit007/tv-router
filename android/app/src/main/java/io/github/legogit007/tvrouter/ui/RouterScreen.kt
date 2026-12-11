@@ -184,7 +184,10 @@ data class UpdateUi(
     val progress: Int = -1,
     /** When a check last reached GitHub (0 = never). */
     val checkedAt: Long = 0,
-    val error: String? = null
+    /** Why the last check or install failed. */
+    val error: String? = null,
+    /** [error] is from an install (shown on the Install row), not a check. */
+    val installFailed: Boolean = false
 )
 
 /** What routing is doing right now, as reported by the VPN service. */
@@ -1686,7 +1689,8 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
                 val needsPermission = !u.canInstall
                 ListItem(
                     selected = false,
-                    enabled = u.phase == UpdatePhase.IDLE,
+                    // Stays enabled while busy so D-pad focus stays on it; the actions
+                    // do nothing while a check or install runs.
                     onClick = if (needsPermission) actions::allowInstalls else actions::installUpdate,
                     headlineContent = {
                         Text(
@@ -1697,12 +1701,16 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
                         )
                     },
                     supportingContent = {
+                        val failed = u.installFailed && u.error != null && u.phase == UpdatePhase.IDLE
                         Text(
-                            busy ?: if (needsPermission) {
+                            busy ?: if (failed) {
+                                stringResource(R.string.update_failed, u.error.orEmpty())
+                            } else if (needsPermission) {
                                 stringResource(R.string.update_allow_steps)
                             } else {
                                 stringResource(R.string.update_install_hint, formatBytes(u.sizeBytes))
-                            }
+                            },
+                            color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified
                         )
                     },
                     leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
@@ -1720,17 +1728,17 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
         item {
             ListItem(
                 selected = false,
-                enabled = u.phase == UpdatePhase.IDLE,
                 onClick = actions::checkForUpdates,
                 headlineContent = { Text(stringResource(R.string.update_check)) },
                 supportingContent = {
+                    val checkError = u.error.takeUnless { u.installFailed }
                     val line = when {
                         u.phase == UpdatePhase.CHECKING -> busy
-                        u.error != null -> stringResource(R.string.update_failed, u.error)
+                        checkError != null -> stringResource(R.string.update_failed, checkError)
                         u.upToDate -> stringResource(R.string.update_up_to_date, u.current)
                         else -> checkedText ?: stringResource(R.string.update_version, u.current)
                     }
-                    val failed = u.error != null && u.phase == UpdatePhase.IDLE
+                    val failed = checkError != null && u.phase == UpdatePhase.IDLE
                     Text(line.orEmpty(), color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified)
                 },
                 modifier = (if (offer == null) Modifier.focusRequester(first) else Modifier)
@@ -2444,6 +2452,8 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
         "android.permission.RECEIVE_BOOT_COMPLETED" -> R.string.perm_boot to R.string.perm_boot_why
         "android.permission.ACCESS_LOCAL_NETWORK" -> R.string.perm_local_network to R.string.perm_local_network_why
         "android.permission.POST_NOTIFICATIONS" -> R.string.perm_notifications to R.string.perm_notifications_why
+        "android.permission.REQUEST_INSTALL_PACKAGES" -> R.string.perm_install to R.string.perm_install_why
+        "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" -> R.string.perm_update_quietly to R.string.perm_update_quietly_why
         "$pkg.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" -> R.string.perm_androidx to R.string.perm_androidx_why
         else -> null to R.string.perm_unknown_why
     }
@@ -2457,6 +2467,9 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
 
         // Asked once (MainActivity.askNotificationsOnce).
         p.name == "android.permission.POST_NOTIFICATIONS" -> stringResource(R.string.perm_notifications_off)
+
+        // Allowed in Settings (Updates › Allow installs).
+        p.name == "android.permission.REQUEST_INSTALL_PACKAGES" -> stringResource(R.string.perm_install_ask)
 
         else -> null
     }

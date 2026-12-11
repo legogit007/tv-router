@@ -102,6 +102,9 @@ class MainActivity :
     /** Between onResume and onPause: an activity in front may start Android's install confirmation. */
     private var resumed = false
 
+    /** "Check daily" was toggled on this screen, so state holds the newest value. Main thread. */
+    private var dailyTouched = false
+
     /**
      * While the screen is visible and routing runs, speeds and handshake ages
      * stay current. Only the router's counters are read here; the
@@ -238,6 +241,8 @@ class MainActivity :
         main.postDelayed(statusTick, STATUS_EVERY_MS)
         resumed = true
         showUpdateConfirm()
+        // Back from Android's confirmation without an answer: end that session.
+        Updater.abandonIfUnanswered(this, getString(R.string.notice_update_unanswered))
         // The daily update check, when it's on and due (off by default).
         Updater.checkIfDue(this)
     }
@@ -354,7 +359,9 @@ class MainActivity :
                     privacy = privacy,
                     allowed = allowed,
                     spares = spares,
-                    update = updateUi(updateBase)
+                    // "Check daily" as the screen has it: a toggle made while this
+                    // refresh ran is newer than what it read.
+                    update = updateUi(updateBase.copy(daily = state.update.daily.takeIf { dailyTouched } ?: updateBase.daily))
                 )
                 stats = stats.copy(tunnels = tunnels, adJumped = AdJump.jumped.get(), finderCount = r?.candidateCount() ?: 0L)
             }
@@ -543,6 +550,7 @@ class MainActivity :
             upToDate = s.upToDate,
             progress = s.progress,
             error = s.error,
+            installFailed = s.installFailed,
             checkedAt = if (s.phase == Updater.Phase.IDLE) Updater.lastChecked(this) else base.checkedAt
         )
     }
@@ -559,7 +567,7 @@ class MainActivity :
             startActivity(confirm)
         } catch (e: Exception) {
             append("Install confirmation didn't open: ${e.javaClass.simpleName}")
-            Updater.finished(false, getString(R.string.notice_update_confirm_failed))
+            Updater.abandon(this, getString(R.string.notice_update_confirm_failed))
         }
     }
 
@@ -1205,6 +1213,7 @@ class MainActivity :
     override fun toggleDailyUpdates() {
         dismissNotice()
         val on = !state.update.daily
+        dailyTouched = true
         Updater.setDaily(this, on)
         state = state.copy(update = state.update.copy(daily = on))
         append(if (on) "Daily update check turned on." else "Daily update check turned off.")

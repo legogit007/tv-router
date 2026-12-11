@@ -285,7 +285,7 @@
     <string name="perm_notification_access">Notification access</string>
     <string name="perm_notification_access_why">Only to see YouTube\'s player for Jump past YouTube ads. No notification is read.</string>
     <string name="perm_internet">Internet</string>
-    <string name="perm_internet_why">VPN connections to your countries, Send from phone, Test speed and Check exit IPs</string>
+    <string name="perm_internet_why">VPN connections to your countries, Send from phone, Test speed, Check exit IPs and Updates</string>
     <string name="perm_network_state">Network status</string>
     <string name="perm_network_state_why">Reconnects when the TV\'s network changes; reads the home network\'s addresses for Send from phone and Local network access</string>
     <string name="perm_fgs">Run in the background</string>
@@ -302,6 +302,11 @@
     <string name="perm_local_network_ask">Android asks when you open Send from phone</string>
     <string name="perm_androidx">Library permission (AndroidX)</string>
     <string name="perm_androidx_why">Added by Google\'s AndroidX Core library. Only apps signed with TV Router\'s own key can hold it.</string>
+    <string name="perm_install">Install unknown apps</string>
+    <string name="perm_install_why">Only for Updates, to install a newer official release of TV Router itself</string>
+    <string name="perm_install_ask">Allow it on the Updates pane when you install an update</string>
+    <string name="perm_update_quietly">Update without asking again</string>
+    <string name="perm_update_quietly_why">After you select Install, lets the update go ahead without a second confirmation from Android</string>
     <string name="perm_unknown_why">No description in TV Router yet</string>
     <!-- Foreground-service notification while routing runs (VPN guide). -->
     <string name="notification_channel">Routing</string>
@@ -369,4 +374,5 @@
     <string name="update_unsupported">This copy of TV Router (%1$s) isn\'t an official release, so it can\'t update itself.</string>
     <string name="update_unsupported_hint">Only the official release, signed with TV Router\'s release key, can install a newer release over itself. A build you signed yourself updates the way you installed it.</string>
     <string name="notice_update_confirm_failed">Android\'s install confirmation couldn\'t be opened. Try Install again.</string>
+    <string name="notice_update_unanswered">Android\'s install confirmation was closed without an answer, so nothing was installed. Select Install to try again.</string>
 </resources>

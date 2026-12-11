@@ -166,6 +166,7 @@ the update check and the optional daily list download, and each is listed with w
 | Foreground service, notifications | To keep routing running and show that it is. |
 | Start at boot | So routed apps aren't left on the normal connection after a restart or update. |
 | Install unknown apps (granted in Settings when you first install an update) | Only for *Updates*, to install a newer official release of TV Router itself. |
+| Update without asking again | Only for *Updates*: after you select Install, Android doesn't ask a second time. |
 | Local network (Android 17 and later) | Only for Send from phone, which listens on your Wi-Fi while its QR code is shown. |
 | Notification access (optional, granted in Settings) | Only for Ad jump, to see YouTube's media session. Every notification type is switched off for TV Router. |
 
