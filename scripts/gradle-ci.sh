@@ -16,7 +16,10 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
 # Lines Gradle prints when a download failed on the network, not in the build.
-network_error="Received status code (408|429|5[0-9][0-9]) from server|Could not (GET|HEAD) '|(Read|Connect) timed out|Connection reset"
+# A refused plugin download shows only as "could not resolve plugin artifact",
+# with no status code. A plugin version that really doesn't exist prints the
+# same line, so that mistake costs two retries before it fails.
+network_error="Received status code (408|429|5[0-9][0-9]) from server|Could not (GET|HEAD) '|(Read|Connect) timed out|Connection reset|could not resolve plugin artifact"
 
 for wait in 60 180 0; do
   ./gradlew "$@" 2>&1 | tee "$log"
