@@ -160,6 +160,36 @@ data class PrivacyUi(
 /** One permission TV Router declares, as Android reports it (Permissions.kt). */
 data class UiPermission(val name: String, val granted: Boolean, val asksUser: Boolean, val onThisAndroid: Boolean)
 
+/** What the in-app updater is doing (Updater.Phase). */
+enum class UpdatePhase { IDLE, CHECKING, DOWNLOADING, VERIFYING, INSTALLING }
+
+/** The Updates pane (Updater.kt). */
+data class UpdateUi(
+    /** An official release build, which can update itself. */
+    val supported: Boolean = false,
+    /** This version (versionName). */
+    val current: String = "",
+    /** "Check daily" is on. */
+    val daily: Boolean = false,
+    /** TV Router may install apps ("Install unknown apps"). */
+    val canInstall: Boolean = false,
+    val phase: UpdatePhase = UpdatePhase.IDLE,
+    /** A newer release's version, its APK size in bytes and its notes; null when none is known. */
+    val available: String? = null,
+    val sizeBytes: Long = 0,
+    val notes: String = "",
+    /** The last check found nothing newer. */
+    val upToDate: Boolean = false,
+    /** Download progress 0–100, -1 when not downloading. */
+    val progress: Int = -1,
+    /** When a check last reached GitHub (0 = never). */
+    val checkedAt: Long = 0,
+    /** Why the last check or install failed. */
+    val error: String? = null,
+    /** [error] is from an install (shown on the Install row), not a check. */
+    val installFailed: Boolean = false
+)
+
 /** What routing is doing right now, as reported by the VPN service. */
 enum class RoutingPhase { OFF, STARTING, ON, UPDATING }
 
@@ -202,7 +232,8 @@ data class UiState(
     /** Sites you allowed for every app (Blocking.allowed), in the order allowed. */
     val allowed: List<String> = emptyList(),
     /** Country → spare configs it has (ConfigStore.spareCount); countries with none are left out. */
-    val spares: Map<String, Int> = emptyMap()
+    val spares: Map<String, Int> = emptyMap(),
+    val update: UpdateUi = UpdateUi()
 )
 
 /**
@@ -308,6 +339,12 @@ interface UiActions {
     fun openAppLanguage(pkg: String)
     fun setStrict(on: Boolean)
     fun testSpeed()
+    fun checkForUpdates()
+    fun installUpdate()
+    fun toggleDailyUpdates()
+
+    /** Opens Settings › Install unknown apps for TV Router. */
+    fun allowInstalls()
 }
 
 /** Left-pane destinations. The right pane always shows the focused one. */
@@ -319,6 +356,7 @@ private sealed interface Dest {
     data object Countries : Dest
     data object Privacy : Dest
     data object Permissions : Dest
+    data object Updates : Dest
     data object Diagnostics : Dest
 }
 
@@ -924,6 +962,34 @@ private fun LeftList(
                     .onFocusChanged { if (it.isFocused) onFocus(Dest.Permissions) }
             )
         }
+        item(key = "updates") {
+            val u = state.update
+            var focused by remember { mutableStateOf(false) }
+            val busy = updateBusyText(u)
+            ListItem(
+                selected = rightHasFocus && selected == Dest.Updates,
+                onClick = onEnterRight,
+                headlineContent = { Text(stringResource(R.string.updates)) },
+                supportingContent = {
+                    Text(
+                        when {
+                            busy != null -> busy
+                            u.available != null -> stringResource(R.string.update_available_short, u.available)
+                            else -> stringResource(R.string.update_version, u.current)
+                        },
+                        // An update waiting is news, in words as well as colour.
+                        color = if (u.available != null && busy == null) statusOk(focused) else Color.Unspecified
+                    )
+                },
+                leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
+                modifier = Modifier
+                    .focusRequester(row(Dest.Updates))
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onFocus(Dest.Updates)
+                    }
+            )
+        }
         item(key = "diagnostics") {
             ListItem(
                 selected = rightHasFocus && selected == Dest.Diagnostics,
@@ -1502,6 +1568,8 @@ private fun RightPane(
 
         Dest.Permissions -> PermissionsPane(state, first, list, info)
 
+        Dest.Updates -> UpdatesPane(state.update, actions, first, list, info)
+
         // Tools first, then How it works as titled topics (each says what it's
         // about; 0.17.8), then the log. What each setting does is no longer
         // repeated here: it's in the info strip on the setting itself.
@@ -1569,6 +1637,139 @@ private fun RightPane(
                 val line by rememberLive(log, i) { it.newestFirst(i) }
                 ReadableText(line, mono = true, reference = true)
             }
+        }
+    }
+}
+
+/** What the updater is busy with, in words; null when it's idle. */
+@Composable
+private fun updateBusyText(u: UpdateUi): String? = when (u.phase) {
+    UpdatePhase.IDLE -> null
+    UpdatePhase.CHECKING -> stringResource(R.string.update_checking)
+    UpdatePhase.DOWNLOADING -> stringResource(R.string.update_downloading, u.progress.coerceIn(0, 100))
+    UpdatePhase.VERIFYING -> stringResource(R.string.update_verifying)
+    UpdatePhase.INSTALLING -> stringResource(R.string.update_installing)
+}
+
+/**
+ * Updates (Updater.kt): this version, Check for updates, the newer release
+ * with its notes and Install, the "Install unknown apps" permission it
+ * needs, and the opt-in daily check. Entering lands on Install when there's
+ * an update, else on Check for updates.
+ */
+@Composable
+private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, modifier: Modifier, info: PaneInfo) {
+    val busy = updateBusyText(u)
+    val checkedText = if (u.checkedAt > 0) {
+        stringResource(
+            R.string.auto_lists_checked,
+            DateUtils.formatDateTime(
+                LocalContext.current,
+                u.checkedAt,
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
+            )
+        )
+    } else {
+        null
+    }
+    // A check that finds an update adds the Install row above Check for
+    // updates; if you're on Check, move to Install, so it's in view.
+    var checkFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(u.available) {
+        if (u.available != null && checkFocused) {
+            withFrameNanos {} // the new row is composed by the next frame
+            try {
+                first.requestFocus()
+            } catch (_: IllegalStateException) {}
+        }
+    }
+    PaneList(modifier, stringResource(R.string.updates), info, stringResource(R.string.updates_about)) {
+        if (!u.supported) {
+            item { PaneText(stringResource(R.string.update_unsupported, u.current)) }
+            // Entering must land somewhere: the explanation, as a status row.
+            item {
+                Readable(Modifier.focusRequester(first)) {
+                    Text(stringResource(R.string.update_unsupported_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            return@PaneList
+        }
+        val offer = u.available
+        if (offer != null) {
+            item(key = "install") {
+                val needsPermission = !u.canInstall
+                ListItem(
+                    selected = false,
+                    // Stays enabled while busy so D-pad focus stays on it; the actions
+                    // do nothing while a check or install runs.
+                    onClick = if (needsPermission) actions::allowInstalls else actions::installUpdate,
+                    headlineContent = {
+                        Text(
+                            stringResource(
+                                if (needsPermission) R.string.update_allow else R.string.update_install,
+                                offer
+                            )
+                        )
+                    },
+                    supportingContent = {
+                        val failed = u.installFailed && u.error != null && u.phase == UpdatePhase.IDLE
+                        Text(
+                            busy ?: if (failed) {
+                                stringResource(R.string.update_failed, u.error.orEmpty())
+                            } else if (needsPermission) {
+                                stringResource(R.string.update_allow_steps)
+                            } else {
+                                stringResource(R.string.update_install_hint, formatBytes(u.sizeBytes))
+                            },
+                            color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified
+                        )
+                    },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
+                    modifier = Modifier.focusRequester(first).info(
+                        info,
+                        if (needsPermission) {
+                            stringResource(R.string.update_allow_info, stringResource(R.string.update_allow_cmd))
+                        } else {
+                            stringResource(R.string.update_install_info)
+                        }
+                    )
+                )
+            }
+        }
+        item(key = "check") {
+            ListItem(
+                selected = false,
+                onClick = actions::checkForUpdates,
+                headlineContent = { Text(stringResource(R.string.update_check)) },
+                supportingContent = {
+                    val checkError = u.error.takeUnless { u.installFailed }
+                    val line = when {
+                        u.phase == UpdatePhase.CHECKING -> busy
+                        checkError != null -> stringResource(R.string.update_failed, checkError)
+                        u.upToDate -> stringResource(R.string.update_up_to_date, u.current)
+                        else -> checkedText ?: stringResource(R.string.update_version, u.current)
+                    }
+                    val failed = checkError != null && u.phase == UpdatePhase.IDLE
+                    Text(line.orEmpty(), color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified)
+                },
+                modifier = (if (offer == null) Modifier.focusRequester(first) else Modifier)
+                    .onFocusChanged { checkFocused = it.isFocused }
+                    .info(info, stringResource(R.string.update_check_info))
+            )
+        }
+        item(key = "daily") {
+            ListItem(
+                selected = false,
+                onClick = actions::toggleDailyUpdates,
+                headlineContent = { Text(stringResource(R.string.update_daily)) },
+                supportingContent = if (u.daily && checkedText != null) ({ Text(checkedText) }) else null,
+                trailingContent = { Switch(checked = u.daily, onCheckedChange = null) },
+                modifier = Modifier.info(info, stringResource(R.string.update_daily_info))
+            )
+        }
+        if (offer != null && u.notes.isNotBlank()) {
+            item(key = "notes-header") { SectionHeader(stringResource(R.string.update_whats_new, offer)) }
+            item(key = "notes") { ReadableText(u.notes, reference = true) }
         }
     }
 }
@@ -2263,6 +2464,8 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
         "android.permission.RECEIVE_BOOT_COMPLETED" -> R.string.perm_boot to R.string.perm_boot_why
         "android.permission.ACCESS_LOCAL_NETWORK" -> R.string.perm_local_network to R.string.perm_local_network_why
         "android.permission.POST_NOTIFICATIONS" -> R.string.perm_notifications to R.string.perm_notifications_why
+        "android.permission.REQUEST_INSTALL_PACKAGES" -> R.string.perm_install to R.string.perm_install_why
+        "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" -> R.string.perm_update_quietly to R.string.perm_update_quietly_why
         "$pkg.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" -> R.string.perm_androidx to R.string.perm_androidx_why
         else -> null to R.string.perm_unknown_why
     }
@@ -2276,6 +2479,9 @@ private fun permEntry(p: UiPermission, pkg: String): PermEntry {
 
         // Asked once (MainActivity.askNotificationsOnce).
         p.name == "android.permission.POST_NOTIFICATIONS" -> stringResource(R.string.perm_notifications_off)
+
+        // Allowed in Settings (Updates › Allow installs).
+        p.name == "android.permission.REQUEST_INSTALL_PACKAGES" -> stringResource(R.string.perm_install_ask)
 
         else -> null
     }
