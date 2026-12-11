@@ -113,7 +113,11 @@ const (
 	maxNeg   = 4096                   // failed lookups remembered at most
 	negTTL   = 500 * time.Millisecond // below TCP's 1 s initial RTO (RFC 6298 2.1), so a retried SYN gets a fresh lookup
 	flowIdle = 5 * time.Minute
-	gcEvery  = 30 * time.Second
+	// A UDP key reused after this many seconds of quiet may belong to
+	// another app by now (its socket closed and the port was handed out
+	// again), so its owner is looked up again. Whole seconds: lastSeen is.
+	udpRecheck = 2
+	gcEvery    = 30 * time.Second
 )
 
 type flow struct {
@@ -124,6 +128,10 @@ type flow struct {
 	lastSeen atomic.Int64 // unix seconds
 	st       *appStats    // this flow's app's byte counters (never nil)
 	ab       *abFlow      // ad-block state of the flow's first bytes; nil if none
+	// recheck is set once a DNS answer has gone back to the app: the
+	// resolver's socket is usually closed then, and the next query with
+	// this key may come from another app that got the same port.
+	recheck atomic.Bool
 }
 
 // appStats counts one routed app's bytes through the router, so the app can
@@ -158,6 +166,7 @@ type Router struct {
 	dnsLocal      atomic.Int64 // DNS queries answered by the filter, not sent on
 	abHeld        atomic.Int64 // packets held back by the filter (blocked flow, out-of-order segment)
 	pktPanics     atomic.Int64 // app packets dropped because handling them panicked (fromAppsSafe)
+	reowned       atomic.Int64 // flows found to belong to another app on a re-check, and re-routed
 	warned        map[int]bool
 	noOwnerLogged int
 	// Per-app byte counters, by UID. Only UIDs that got a flow (that is,
@@ -585,10 +594,26 @@ func (r *Router) fromApps(b []byte) {
 	r.mu.Lock()
 	f := r.flows[key]
 	r.mu.Unlock()
+	// The key holds no uid: a port another app used a moment ago can be
+	// handed to a different app. Where that can have happened, look the
+	// owner up again, and start a new flow if it changed, so no app's
+	// traffic follows another app's route.
+	uid := uidUnknown
+	if f != nil && ownerMayHaveChanged(f, p, now) {
+		if u := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport)); u >= 0 && u != f.uid {
+			r.mu.Lock()
+			if r.flows[key] == f {
+				delete(r.flows, key)
+			}
+			r.mu.Unlock()
+			r.reowned.Add(1)
+			f, uid = nil, u
+		}
+	}
 	if f == nil {
 		nowMs := time.Now().UnixMilli()
 		r.mu.Lock()
-		if exp, ok := r.neg[key]; ok && nowMs < exp {
+		if exp, ok := r.neg[key]; ok && nowMs < exp && uid == uidUnknown {
 			r.mu.Unlock()
 			r.unrout.Add(1)
 			return
@@ -599,7 +624,9 @@ func (r *Router) fromApps(b []byte) {
 			r.flowFull.Add(1)
 			return
 		}
-		uid := r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
+		if uid == uidUnknown {
+			uid = r.owner.OwnerUid(int(p.proto), p.src.String(), int(p.sport), p.dst.String(), int(p.dport))
+		}
 		r.mu.Lock()
 		country, mapped := r.uids[uid]
 		t := r.tuns[country]
@@ -679,6 +706,7 @@ func (r *Router) fromApps(b []byte) {
 		reply, fwd := r.ab.onDNSQuery(p, f.uid)
 		if reply != nil {
 			r.writeHost(reply)
+			f.recheck.Store(true)
 		}
 		if !fwd {
 			r.dnsLocal.Add(1)
@@ -692,6 +720,7 @@ func (r *Router) fromApps(b []byte) {
 			if rep := noAAAA(p); rep != nil {
 				r.aaaaNoData.Add(1)
 				r.writeHost(rep)
+				f.recheck.Store(true)
 				return
 			}
 		}
@@ -725,6 +754,27 @@ func (r *Router) fromApps(b []byte) {
 	}
 	t.pushed.Add(1)
 	f.st.tx.Add(int64(len(b)))
+}
+
+// uidUnknown marks an owner not looked up yet (OwnerUid itself returns -1
+// for "no owner").
+const uidUnknown = -2
+
+// ownerMayHaveChanged reports whether packet p, which matches existing flow
+// f, may come from a different socket (and so maybe another app) than the
+// one that opened f: a new TCP connection (SYN without ACK), a DNS query
+// after an answer went back, or UDP after a quiet spell. It also clears
+// f.recheck. Ordinary packets of a live connection never need a binder call.
+func ownerMayHaveChanged(f *flow, p pkt, now int64) bool {
+	switch p.proto {
+	case protoTCP:
+		flags := p.b[p.l4+13]
+		return flags&0x02 != 0 && flags&0x10 == 0 // RFC 9293 3.1: SYN, no ACK
+	case protoUDP:
+		again := f.recheck.Swap(false)
+		return again || now-f.lastSeen.Load() >= udpRecheck
+	}
+	return false
 }
 
 // fromTunnel handles one decrypted packet from tunnel t.
@@ -784,6 +834,7 @@ func (r *Router) fromTunnel(t *tunnel, b []byte) {
 		if rep != nil {
 			b = rep
 		}
+		f.recheck.Store(true)
 	} else if f.ab != nil {
 		fwd, reply := r.ab.onTunnelPacket(p, f)
 		if reply != nil {
@@ -902,6 +953,7 @@ type Status struct {
 	DNSLocal      int64          `json:"dnsLocal"`
 	ABHeld        int64          `json:"filterHeld"`
 	RecentLocal   []string       `json:"recentLocal"`
+	Reowned       int64          `json:"reowned"` // flows re-routed because their port had passed to another app
 }
 
 // StatusJSON returns a JSON Status snapshot.
@@ -914,7 +966,7 @@ func (r *Router) StatusJSON() (out string) {
 	r.mu.Lock()
 	s := Status{ActiveFlows: len(r.flows), UnroutedPkts: r.unrout.Load(), UnsupportPkts: r.unsupp.Load(), DoTRefused: r.dotRst.Load(), FlowLimitPkts: r.flowFull.Load(),
 		V6Refused: r.v6Refused.Load(), AAAANoData: r.aaaaNoData.Load(),
-		RefusedFlows: r.refusedFlows.Load(), DNSLocal: r.dnsLocal.Load(), ABHeld: r.abHeld.Load(), RecentLocal: r.ab.recentLocal()}
+		RefusedFlows: r.refusedFlows.Load(), DNSLocal: r.dnsLocal.Load(), ABHeld: r.abHeld.Load(), RecentLocal: r.ab.recentLocal(), Reowned: r.reowned.Load()}
 	tuns := make([]*tunnel, 0, len(r.tuns))
 	for _, t := range r.tuns {
 		tuns = append(tuns, t)

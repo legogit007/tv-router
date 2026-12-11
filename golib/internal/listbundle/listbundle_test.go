@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // lowFloors makes small test lists acceptable for the duration of a test.
@@ -419,11 +420,18 @@ func TestInstallDownloaded(t *testing.T) {
 }
 
 func TestInstallDownloadedRejects(t *testing.T) {
+	setNow(t, "2026-11-20T12:00:00Z")
 	f := newFx(t)
 	before := f.inUse(t)
 	for name, files := range map[string]map[string]string{
 		"missing file": {Pro: newHaGeZi, "hagezi-doh.txt": newHaGeZi},
 		"no version":   {Pro: "", "hagezi-doh.txt": newHaGeZi, DoHIPs: newHaGeZi},
+		// Unsigned downloads must not outrank later lists with a made-up
+		// version (the clock below is 2026-11-20 12:00 UTC).
+		"version far ahead":      {Pro: "9999.1231.2359.1", "hagezi-doh.txt": newHaGeZi, DoHIPs: newHaGeZi},
+		"version days ahead":     {Pro: newHaGeZi, "hagezi-doh.txt": "2026.1123.0000.1", DoHIPs: newHaGeZi},
+		"version not a date":     {Pro: "2027.1.1.1", "hagezi-doh.txt": newHaGeZi, DoHIPs: newHaGeZi},
+		"version not a date (2)": {Pro: "2026.1340.0000.1", "hagezi-doh.txt": newHaGeZi, DoHIPs: newHaGeZi},
 	} {
 		src := t.TempDir()
 		writeSet(t, src, files)
@@ -440,5 +448,49 @@ func TestInstallDownloadedRejects(t *testing.T) {
 	}
 	if after := f.inUse(t); fmt.Sprint(after) != fmt.Sprint(before) {
 		t.Fatalf("lists in use changed: %v → %v", before, after)
+	}
+}
+
+// setNow fixes the clock InstallDownloaded checks versions against.
+func setNow(t *testing.T, at string) {
+	t.Helper()
+	tm, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = func() time.Time { return tm }
+	t.Cleanup(func() { now = time.Now })
+}
+
+// A list dated a few hours ahead of the TV's clock (a TV clock running a
+// little behind) is still taken.
+func TestInstallDownloadedAllowsSmallClockSkew(t *testing.T) {
+	setNow(t, "2026-11-19T12:00:00Z") // newHaGeZi is 2026-11-19 23:34 UTC
+	f := newFx(t)
+	src := t.TempDir()
+	writeSet(t, src, hagezi(newHaGeZi))
+	if got, err := InstallDownloaded(src, f.dir); err != nil || got == "" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestVersionTime(t *testing.T) {
+	for v, want := range map[string]string{
+		"2026.1118.1537.32": "2026-11-18T15:37:00Z",
+		"2026.1120.0000.1":  "2026-11-20T00:00:00Z",
+		"2026.1118.1537":    "2026-11-18T15:37:00Z",
+		"2026.1.1.1":        "",
+		"2026.1340.0000.1":  "",
+		"x.1118.1537.1":     "",
+		"":                  "",
+	} {
+		at, ok := versionTime(v)
+		got := ""
+		if ok {
+			got = at.Format(time.RFC3339)
+		}
+		if got != want {
+			t.Errorf("versionTime(%q) = %q, want %q", v, got, want)
+		}
 	}
 }

@@ -43,7 +43,9 @@ import tvroute.Tvroute
  * never includes this app). HaGeZi's GitHub repository, which jsDelivr serves,
  * publishes once a day (HaGeZi README, "Update Interval/Official Mirrors").
  * They get the checks a signed update gets, except the signature: HTTPS to
- * jsDelivr stands in for it. TV Router's own lists still come only signed, over
+ * jsDelivr stands in for it. Because they're unsigned, a list whose version
+ * (its UTC date and time) is more than 36 hours ahead of the TV's clock is
+ * refused: a made-up future version would otherwise outrank every later list. TV Router's own lists still come only signed, over
  * adb. Nothing is sent but the requests themselves; jsDelivr sees the TV's
  * address.
  */

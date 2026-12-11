@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -414,5 +415,110 @@ func TestRoutesEachAppToItsCountry(t *testing.T) {
 		if a := got[uid]; a.RxBytes == 0 || a.TxBytes == 0 {
 			t.Errorf("app %d counters = %+v, want rx and tx > 0", uid, a)
 		}
+	}
+}
+
+// swapOwner plays getConnectionOwnerUid for one app at a time: whichever
+// uid is set owns every socket.
+type swapOwner struct{ uid atomic.Int64 }
+
+func (o *swapOwner) OwnerUid(int, string, int, string, int) int { return int(o.uid.Load()) }
+
+// A port one app used for a DNS lookup can be handed to another app right
+// after. The second app's lookup must go out its own country, not follow
+// the first app's flow (the flow key holds no uid).
+func TestReusedPortFollowsNewOwner(t *testing.T) {
+	owner := &swapOwner{}
+	r := NewRouter(nil, owner)
+	defer r.Stop()
+	for _, c := range []struct{ country, exit string }{{"UK", "198.51.100.44"}, {"IN", "203.0.113.20"}} {
+		cPriv, _, _, cPubHex := genKey(t)
+		sPub, port := startFakeServer(t, c.exit, cPubHex)
+		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\nDNS = 10.0.0.1\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = 127.0.0.1:%s\n", cPriv, sPub, port)
+		if err := r.AddTunnel(c.country, conf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SetUidMap("10001=UK\n10002=IN"); err != nil {
+		t.Fatal(err)
+	}
+	hostTun, apps, err := netstack.CreateNetTUN([]netip.Addr{hostV4}, nil, r.MTU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.startWithDevice(hostTun); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func() string {
+		t.Helper()
+		laddr := &net.UDPAddr{IP: hostV4.AsSlice(), Port: 40053}
+		raddr := &net.UDPAddr{IP: net.ParseIP(DNSIPv4), Port: 53}
+		c, err := apps.DialUDP(laddr, raddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write([]byte("q")); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 100)
+		n, err := c.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(buf[:n])
+	}
+	owner.uid.Store(10001)
+	if got := lookup(); got != "198.51.100.44:q" {
+		t.Fatalf("first app (UK): got %q", got)
+	}
+	owner.uid.Store(10002) // same local port, now another app's
+	if got := lookup(); got != "203.0.113.20:q" {
+		t.Errorf("second app on the reused port: got %q, want its own country (IN)", got)
+	}
+	var s Status
+	if err := json.Unmarshal([]byte(r.StatusJSON()), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Reowned != 1 {
+		t.Errorf("reowned = %d, want 1", s.Reowned)
+	}
+}
+
+// Only packets that may come from a new socket cost an owner lookup.
+func TestOwnerMayHaveChanged(t *testing.T) {
+	now := time.Now().Unix()
+	tcp := func(flags byte) pkt {
+		b := buildPacket(t, false, protoTCP, "10.111.0.2", "192.0.2.1", 40000, 443, nil)
+		p, _ := parse(b)
+		b[p.l4+13] = flags
+		return p
+	}
+	f := &flow{}
+	f.lastSeen.Store(now)
+	for _, c := range []struct {
+		flags byte
+		want  bool
+	}{{0x02, true}, {0x12, false}, {0x10, false}, {0x18, false}, {0x11, false}} {
+		if got := ownerMayHaveChanged(f, tcp(c.flags), now); got != c.want {
+			t.Errorf("TCP flags %#x: got %v, want %v", c.flags, got, c.want)
+		}
+	}
+	udp, _ := parse(buildPacket(t, false, protoUDP, "10.111.0.2", "10.111.0.53", 40000, 53, []byte("q")))
+	if ownerMayHaveChanged(f, udp, now) {
+		t.Error("UDP in a busy flow: re-checked")
+	}
+	if !ownerMayHaveChanged(f, udp, now+udpRecheck) {
+		t.Error("UDP after a quiet spell: not re-checked")
+	}
+	f.recheck.Store(true)
+	if !ownerMayHaveChanged(f, udp, now) || f.recheck.Load() {
+		t.Error("DNS query after an answer: not re-checked once")
+	}
+	if ownerMayHaveChanged(f, udp, now) {
+		t.Error("re-check flag not cleared")
 	}
 }

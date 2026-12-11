@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext (HTTP) connections from the app's own Java/Kotlin code, and
+     only the system's certificate authorities. Android plans to deprecate
+     android:usesCleartextTraffic; with minSdk 24 or higher this file alone
+     is enough (developer.android.com/about/versions/17/behavior-changes-all,
+     "usesClearTraffic deprecation plan", read 2026-12-11). It does not
+     cover the Go core, which makes its own HTTPS-only connections, nor the
+     Send-from-phone page, which TV Router serves rather than fetches. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

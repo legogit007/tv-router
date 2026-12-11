@@ -73,6 +73,9 @@ class RouterVpnService : VpnService() {
         private const val EXIT_LOG_EVERY_SEC = 300L
         private const val LIST_CHECK_EVERY_MS = 60 * 60 * 1000L
 
+        /** How often strict mode re-reads routed apps' location access while routing runs. */
+        private const val STRICT_CHECK_EVERY_MS = 30_000L
+
         @Volatile var router: Router? = null
             private set
 
@@ -214,6 +217,39 @@ class RouterVpnService : VpnService() {
         override fun run() {
             Blocking.updateIfDue(this@RouterVpnService, router)
             listTicks.postDelayed(this, LIST_CHECK_EVERY_MS)
+        }
+    }
+
+    /**
+     * Strict mode, kept up to date while the screen is closed: Android tells
+     * no ordinary app when another app's permissions change (the listener,
+     * PackageManager.addOnPermissionsChangeListener, needs a system-only
+     * permission), so this re-reads routed apps' location access every
+     * [STRICT_CHECK_EVERY_MS] and rebuilds the routes when the set that strict
+     * mode should block differs from the set it blocks now. Cheap: one
+     * getPackageInfo per routed app.
+     */
+    private var strictTried: Set<String>? = null // worker thread only
+
+    private val strictTick = object : Runnable {
+        override fun run() {
+            runOnWorker {
+                if (router == null) return@runOnWorker
+                val should = if (Privacy.strict(this@RouterVpnService)) {
+                    RouteStore(this@RouterVpnService).read().keys
+                        .filter { Privacy.access(this@RouterVpnService, it).isNotEmpty() }.toSet()
+                } else {
+                    emptySet()
+                }
+                if (should == blockedPrivacy.toSet()) {
+                    strictTried = null
+                } else if (should != strictTried) { // once per change: never a restart loop
+                    strictTried = should
+                    log("Strict mode: a routed app's location access changed; updating routes.")
+                    guarded { updateRouting() }
+                }
+            }
+            listTicks.postDelayed(this, STRICT_CHECK_EVERY_MS)
         }
     }
 
@@ -397,6 +433,8 @@ class RouterVpnService : VpnService() {
         }
         listTicks.removeCallbacks(listTick)
         listTicks.postDelayed(listTick, 60_000L) // after start-up has settled
+        listTicks.removeCallbacks(strictTick)
+        listTicks.postDelayed(strictTick, STRICT_CHECK_EVERY_MS)
         AutoStart.setWanted(this, true) // survive reboot, update and process death
         bindGuard()
         if (isLockdownEnabled) {
@@ -826,6 +864,7 @@ class RouterVpnService : VpnService() {
 
     private fun stopRouting() {
         listTicks.removeCallbacks(listTick)
+        listTicks.removeCallbacks(strictTick)
         unbindGuard()
         netCallback?.let {
             try {
