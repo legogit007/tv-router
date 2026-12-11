@@ -33,6 +33,8 @@ lifecycle = "2.11.1"
 core-ktx = "1.19.1"
 # 1.4.1: newest stable on Google Maven.
 profileinstaller = "1.4.1"
+# 1.3.0: newest stable (androidx datastore releases page, 2026-10-21).
+datastore = "1.3.0"
 # zxing core 3.5.4: latest on Maven Central (2026-11-16), Apache-2.0, no
 # runtime dependencies, no OSV advisories.
 zxing = "3.5.4"
@@ -71,6 +73,7 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 androidx-tv-material = { module = "androidx.tv:tv-material", version.ref = "tv-material" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 

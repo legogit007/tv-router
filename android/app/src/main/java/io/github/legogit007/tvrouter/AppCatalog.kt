@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
-import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
+import androidx.datastore.preferences.core.booleanPreferencesKey
 
 /**
  * One launchable app as shown on the screen. [tv]: it has a TV launcher entry
@@ -93,18 +93,16 @@ class AppCatalog(private val context: Context) {
     }
 
     /** "Show all apps" on the Add an app pane, off by default. */
-    fun showAll(): Boolean = prefs().getBoolean(KEY_SHOW_ALL, false)
+    fun showAll(): Boolean = settings()[KEY_SHOW_ALL] ?: false
 
-    fun setShowAll(on: Boolean) {
-        prefs().edit { putBoolean(KEY_SHOW_ALL, on) }
-    }
+    fun setShowAll(on: Boolean) = settings().edit { it[KEY_SHOW_ALL] = on }
 
-    private fun prefs() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun settings() = Settings.file(context, FILE)
 
-    private companion object {
-        const val VPN_SERVICE_ACTION = "android.net.VpnService"
-        const val PREFS = "apps"
-        const val KEY_SHOW_ALL = "show_all"
+    internal companion object {
+        private const val VPN_SERVICE_ACTION = "android.net.VpnService"
+        const val FILE = "apps"
+        val KEY_SHOW_ALL = booleanPreferencesKey("show_all")
     }
 }
 

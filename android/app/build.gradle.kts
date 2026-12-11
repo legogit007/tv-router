@@ -131,6 +131,7 @@ dependencies {
     // String.toUri), so it is declared rather than taken from whatever the
     // libraries above pull in.
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.datastore.preferences)
 
     // QR code for "Send from phone" (docs/send-from-phone.md).
     implementation(libs.zxing.core)

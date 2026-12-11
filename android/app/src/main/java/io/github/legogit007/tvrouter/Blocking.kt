@@ -1,7 +1,11 @@
 package io.github.legogit007.tvrouter
 
 import android.content.Context
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -50,13 +54,21 @@ import tvroute.Tvroute
  * address.
  */
 object Blocking {
-    private const val PREFS = "blocking"
-    private const val KEY_ON = "on"
-    private const val KEY_FINDER = "finder"
-    private const val KEY_VERSION = "listsVersion"
-    private const val KEY_AUTO = "autoUpdate"
-    private const val KEY_AUTO_OK = "autoUpdateOk"
-    private const val KEY_AUTO_TRY = "autoUpdateTry"
+    internal const val FILE = "blocking"
+    internal val KEY_ON = booleanPreferencesKey("on")
+    internal val KEY_FINDER = booleanPreferencesKey("finder")
+    internal val KEY_VERSION = intPreferencesKey("listsVersion")
+    internal val KEY_AUTO = booleanPreferencesKey("autoUpdate")
+    internal val KEY_AUTO_OK = longPreferencesKey("autoUpdateOk")
+    internal val KEY_AUTO_TRY = longPreferencesKey("autoUpdateTry")
+
+    /** Per-app keys: the level while routed, the level on the normal connection, and a pause's end. */
+    private const val LEVEL = "level:"
+    private const val HOME_LEVEL = "homeLevel:"
+    private const val PAUSE = "pause:"
+    internal fun levelKey(pkg: String) = intPreferencesKey(LEVEL + pkg)
+    internal fun homeLevelKey(pkg: String) = intPreferencesKey(HOME_LEVEL + pkg)
+    internal fun pauseKey(pkg: String) = longPreferencesKey(PAUSE + pkg)
 
     /** A download is due this long after the last good check, retried at most this often. */
     private const val AUTO_EVERY_MS = 24 * 60 * 60 * 1000L
@@ -98,34 +110,39 @@ object Blocking {
     /** "Something broke": how long one press pauses blocking for an app. */
     const val PAUSE_MS = 15 * 60 * 1000L
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun settings(ctx: Context) = Settings.file(ctx, FILE)
 
     fun level(ctx: Context, pkg: String): Level {
-        val code = prefs(ctx).getInt("level:$pkg", Level.TRACKERS.code)
+        val code = settings(ctx)[levelKey(pkg)] ?: Level.TRACKERS.code
         return Level.entries.firstOrNull { it.code == code } ?: Level.TRACKERS
     }
 
-    fun setLevel(ctx: Context, pkg: String, level: Level) = prefs(ctx).edit { putInt("level:$pkg", level.code) }
+    fun setLevel(ctx: Context, pkg: String, level: Level) = settings(ctx).edit { it[levelKey(pkg)] = level.code }
 
     /** Every per-app level you chose ([level], [homeLevel]), for a backup. */
-    fun levelsForBackup(ctx: Context): Pair<Map<String, Int>, Map<String, Int>> {
-        val all = prefs(ctx).all
+    fun levelsForBackup(ctx: Context): Pair<Map<String, Int>, Map<String, Int>> = levelsIn(settings(ctx).current())
+
+    /** The per-app levels in [p]: routed, then on the normal connection. Pure. */
+    internal fun levelsIn(p: Preferences): Pair<Map<String, Int>, Map<String, Int>> {
+        val all = p.asMap().mapKeys { it.key.name }
         fun pick(prefix: String) = all.filterKeys { it.startsWith(prefix) }
             .mapNotNull { (k, v) -> (v as? Int)?.let { k.removePrefix(prefix) to it } }
             .toMap()
-        return pick("level:") to pick("homeLevel:")
+        return pick(LEVEL) to pick(HOME_LEVEL)
     }
 
     /** Replaces every per-app level (and ends any pause) with a backup's. */
-    fun restoreLevels(ctx: Context, levels: Map<String, Int>, home: Map<String, Int>) {
+    fun restoreLevels(ctx: Context, levels: Map<String, Int>, home: Map<String, Int>) =
+        settings(ctx).edit { replaceLevels(it, levels, home) }
+
+    /** [restoreLevels] on [p]; unknown level codes are dropped. Pure. */
+    internal fun replaceLevels(p: MutablePreferences, levels: Map<String, Int>, home: Map<String, Int>) {
         val codes = Level.entries.map { it.code }.toSet()
-        prefs(ctx).edit {
-            for (k in prefs(ctx).all.keys) {
-                if (k.startsWith("level:") || k.startsWith("homeLevel:") || k.startsWith("pause:")) remove(k)
-            }
-            levels.filterValues { it in codes }.forEach { (p, l) -> putInt("level:$p", l) }
-            home.filterValues { it in codes }.forEach { (p, l) -> putInt("homeLevel:$p", l) }
+        for (k in p.asMap().keys.toList()) {
+            if (k.name.startsWith(LEVEL) || k.name.startsWith(HOME_LEVEL) || k.name.startsWith(PAUSE)) p.remove(k)
         }
+        levels.filterValues { it in codes }.forEach { (pkg, l) -> p[levelKey(pkg)] = l }
+        home.filterValues { it in codes }.forEach { (pkg, l) -> p[homeLevelKey(pkg)] = l }
     }
 
     /**
@@ -135,11 +152,11 @@ object Blocking {
      * connection keeps each choice.
      */
     fun homeLevel(ctx: Context, pkg: String): Level {
-        val code = prefs(ctx).getInt("homeLevel:$pkg", Level.OFF.code)
+        val code = settings(ctx)[homeLevelKey(pkg)] ?: Level.OFF.code
         return Level.entries.firstOrNull { it.code == code } ?: Level.OFF
     }
 
-    fun setHomeLevel(ctx: Context, pkg: String, level: Level) = prefs(ctx).edit { putInt("homeLevel:$pkg", level.code) }
+    fun setHomeLevel(ctx: Context, pkg: String, level: Level) = settings(ctx).edit { it[homeLevelKey(pkg)] = level.code }
 
     /**
      * Set when blocking was wanted but its lists didn't load ([apply]). Apps
@@ -162,11 +179,11 @@ object Blocking {
     }
 
     /** Wall-clock ms until which [pkg] is unfiltered, or 0 when not paused. */
-    fun pausedUntil(ctx: Context, pkg: String): Long = prefs(ctx).getLong("pause:$pkg", 0L).takeIf { it > System.currentTimeMillis() } ?: 0L
+    fun pausedUntil(ctx: Context, pkg: String): Long = (settings(ctx)[pauseKey(pkg)] ?: 0L).takeIf { it > System.currentTimeMillis() } ?: 0L
 
-    fun pause(ctx: Context, pkg: String) = prefs(ctx).edit { putLong("pause:$pkg", System.currentTimeMillis() + PAUSE_MS) }
+    fun pause(ctx: Context, pkg: String) = settings(ctx).edit { it[pauseKey(pkg)] = System.currentTimeMillis() + PAUSE_MS }
 
-    fun resume(ctx: Context, pkg: String) = prefs(ctx).edit { remove("pause:$pkg") }
+    fun resume(ctx: Context, pkg: String) = settings(ctx).edit { it.remove(pauseKey(pkg)) }
 
     /**
      * Sends the level and pause of every app in the VPN (routed, and
@@ -201,7 +218,7 @@ object Blocking {
         }
     }
 
-    fun enabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ON, true)
+    fun enabled(ctx: Context): Boolean = settings(ctx)[KEY_ON] ?: true
 
     /**
      * "Find new trackers" (golib/tvroute/candidates.go).
@@ -209,16 +226,14 @@ object Blocking {
      * hosts routed apps reach that no list knows, in memory, for review over
      * adb (ImportProvider, path "candidates"). It never blocks anything.
      */
-    fun finderEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_FINDER, false)
+    fun finderEnabled(ctx: Context): Boolean = settings(ctx)[KEY_FINDER] ?: false
 
     fun setFinderEnabled(ctx: Context, on: Boolean) {
-        prefs(ctx).edit { putBoolean(KEY_FINDER, on) }
+        settings(ctx).edit { it[KEY_FINDER] = on }
         RoutingState.router?.setCandidates(on && enabled(ctx))
     }
 
-    fun setEnabled(ctx: Context, on: Boolean) {
-        prefs(ctx).edit { putBoolean(KEY_ON, on) }
-    }
+    fun setEnabled(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_ON] = on }
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "blocklists")
 
@@ -275,16 +290,16 @@ object Blocking {
     /** Copies the bundled lists when this app version hasn't yet. Worker thread. */
     @Synchronized
     private fun install(ctx: Context) {
-        val prefs = prefs(ctx)
+        val settings = settings(ctx)
         val version = BuildConfig.VERSION_CODE
         val d = dir(ctx).apply { mkdirs() }
-        if (prefs.getInt(KEY_VERSION, -1) == version && ASSETS.all { File(d, it).isFile }) return
+        if (settings[KEY_VERSION] == version && ASSETS.all { File(d, it).isFile }) return
         for (name in ASSETS) {
             val tmp = File(d, "$name.tmp")
             ctx.assets.open("blocklists/$name").use { input -> tmp.outputStream().use { input.copyTo(it) } }
             check(tmp.renameTo(File(d, name))) { "could not save $name" }
         }
-        prefs.edit { putInt(KEY_VERSION, version) }
+        settings.edit { it[KEY_VERSION] = version }
     }
 
     /** Path of list [name]: a signed update when it's newer than the APK's copy, else the APK's. */
@@ -395,12 +410,12 @@ object Blocking {
         }
     }
 
-    fun autoUpdateEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO, false)
+    fun autoUpdateEnabled(ctx: Context): Boolean = settings(ctx)[KEY_AUTO] ?: false
 
-    fun setAutoUpdate(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean(KEY_AUTO, on) }
+    fun setAutoUpdate(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_AUTO] = on }
 
     /** When the last download check worked (lists updated or already newest); 0 if never. */
-    fun autoUpdateChecked(ctx: Context): Long = prefs(ctx).getLong(KEY_AUTO_OK, 0L)
+    fun autoUpdateChecked(ctx: Context): Long = settings(ctx)[KEY_AUTO_OK] ?: 0L
 
     private val downloading = AtomicBoolean(false)
 
@@ -410,17 +425,17 @@ object Blocking {
      * the running router, reloaded when lists changed. Never throws.
      */
     fun updateIfDue(ctx: Context, r: Router?, force: Boolean = false) {
-        val p = prefs(ctx)
+        val s = settings(ctx)
         val now = System.currentTimeMillis()
         val due = force ||
-            (now - p.getLong(KEY_AUTO_OK, 0L) >= AUTO_EVERY_MS && now - p.getLong(KEY_AUTO_TRY, 0L) >= AUTO_RETRY_MS)
+            (now - (s[KEY_AUTO_OK] ?: 0L) >= AUTO_EVERY_MS && now - (s[KEY_AUTO_TRY] ?: 0L) >= AUTO_RETRY_MS)
         if (!enabled(ctx) || !autoUpdateEnabled(ctx) || !due || !downloading.compareAndSet(false, true)) return
         val app = ctx.applicationContext
         Thread({
             try {
-                p.edit { putLong(KEY_AUTO_TRY, System.currentTimeMillis()) }
+                s.edit { it[KEY_AUTO_TRY] = System.currentTimeMillis() }
                 val newer = download(app)
-                p.edit { putLong(KEY_AUTO_OK, System.currentTimeMillis()) }
+                s.edit { it[KEY_AUTO_OK] = System.currentTimeMillis() }
                 if (newer.isEmpty()) {
                     RoutingState.log("Ad and tracker lists checked: HaGeZi's are already the newest.")
                 } else {

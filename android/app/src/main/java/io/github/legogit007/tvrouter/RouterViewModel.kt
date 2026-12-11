@@ -254,19 +254,27 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 canInstall = Updater.canInstall(ctx),
                 checkedAt = Updater.lastChecked(ctx)
             )
+            // Read here, not on the main thread: the first read of a settings file loads it.
+            val blockingOn = Blocking.enabled(ctx)
+            val adJumpOn = AdJump.enabled(ctx)
+            val finderOn = Blocking.finderEnabled(ctx)
+            val locationOn = LocationCheck.enabled(ctx)
+            val keySet = LocationCheck.proxycheckKey(ctx).isNotEmpty()
+            val autoListsOn = Blocking.autoUpdateEnabled(ctx)
+            val listsChecked = Blocking.autoUpdateChecked(ctx)
             main.post {
                 _state.update { s ->
                     s.copy(
                         routingOn = r != null || demoStats, phase = if (demoStats) RoutingPhase.ON else phase,
                         countries = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES else countries,
                         apps = apps, candidates = candidates, showAllApps = showAll,
-                        blockingOn = Blocking.enabled(ctx),
+                        blockingOn = blockingOn,
                         lists = lists,
-                        adJumpOn = AdJump.enabled(ctx), adJumpAccess = AdJump.hasAccess(ctx),
-                        finderOn = Blocking.finderEnabled(ctx),
-                        locationOn = LocationCheck.enabled(ctx),
-                        proxycheckKeySet = LocationCheck.proxycheckKey(ctx).isNotEmpty(),
-                        autoListsOn = Blocking.autoUpdateEnabled(ctx), listsChecked = Blocking.autoUpdateChecked(ctx),
+                        adJumpOn = adJumpOn, adJumpAccess = AdJump.hasAccess(ctx),
+                        finderOn = finderOn,
+                        locationOn = locationOn,
+                        proxycheckKeySet = keySet,
+                        autoListsOn = autoListsOn, listsChecked = listsChecked,
                         loaded = true,
                         localDevices = LocalNetwork.enabled(ctx), localDevicesSupported = LocalNetwork.supported,
                         permissions = permissions, vpnAllowed = vpnAllowed,
@@ -614,10 +622,11 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     fun toggleBlocking() {
         dismissNotice()
         val on = !_state.value.blockingOn
-        Blocking.setEnabled(context, on)
         _state.update { it.copy(blockingOn = on) }
-        val r = RoutingState.router ?: return
         worker.execute {
+            Blocking.setEnabled(context, on)
+            keep { it.copy(blockingOn = on) }
+            val r = RoutingState.router ?: return@execute
             if (!Blocking.apply(context, r)) main.post { notice(context.getString(R.string.notice_blocking_failed)) }
             append(if (on) "Ad blocking turned on." else "Ad blocking turned off.")
             // Filtered apps on the normal connection join or leave the VPN
@@ -701,7 +710,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     fun toggleAdJump() {
         dismissNotice()
         val on = !_state.value.adJumpOn
-        AdJump.setEnabled(context, on)
+        worker.execute {
+            AdJump.setEnabled(context, on)
+            keep { it.copy(adJumpOn = on) }
+        }
         _state.update { it.copy(adJumpOn = on, adJumpAccess = AdJump.hasAccess(context)) }
         append(if (on) "Ad jump turned on." else "Ad jump turned off.")
     }
@@ -710,7 +722,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     fun toggleFinder() {
         dismissNotice()
         val on = !_state.value.finderOn
-        worker.execute { Blocking.setFinderEnabled(context, on) }
+        worker.execute {
+            Blocking.setFinderEnabled(context, on)
+            keep { it.copy(finderOn = on) }
+        }
         _state.update { it.copy(finderOn = on) }
         if (!on) _stats.update { it.copy(finderCount = 0) }
         append(if (on) "Find new trackers turned on." else "Find new trackers turned off; its list was emptied.")
@@ -721,6 +736,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         val on = !_state.value.autoListsOn
         worker.execute {
             Blocking.setAutoUpdate(context, on)
+            keep { it.copy(autoListsOn = on) }
             // Turning it on checks now; after that, once a day while routing runs.
             if (on) Blocking.updateIfDue(context, RoutingState.router, force = true)
         }
@@ -859,7 +875,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     fun toggleLocationCheck() {
         dismissNotice()
         val on = !_state.value.locationOn
-        worker.execute { LocationCheck.setEnabled(context, on) }
+        worker.execute {
+            LocationCheck.setEnabled(context, on)
+            keep { it.copy(locationOn = on) }
+        }
         // Off forgets the results too: nothing of the check is kept.
         _state.update { it.copy(locationOn = on, locations = if (on) it.locations else emptyMap()) }
         append(if (on) "Location check turned on." else "Location check turned off.")
@@ -936,14 +955,16 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     }
 
     fun saveProxycheckKey(key: String) {
-        try {
-            LocationCheck.setProxycheckKey(context, key)
-        } catch (e: IllegalArgumentException) {
-            notice(e.message ?: "")
-            return
+        worker.execute {
+            try {
+                LocationCheck.setProxycheckKey(context, key)
+            } catch (e: IllegalArgumentException) {
+                main.post { notice(e.message ?: "") }
+                return@execute
+            }
+            main.post { _state.update { it.copy(editingKey = false, proxycheckKeySet = key.isNotBlank()) } }
+            append(if (key.isBlank()) "proxycheck.io key removed." else "proxycheck.io key saved.")
         }
-        _state.update { it.copy(editingKey = false, proxycheckKeySet = key.isNotBlank()) }
-        append(if (key.isBlank()) "proxycheck.io key removed." else "proxycheck.io key saved.")
     }
 
     /** A phone session is open or opening. */
@@ -1229,11 +1250,13 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         dismissNotice()
         val on = !_state.value.update.daily
         dailyTouched = true
-        Updater.setDaily(context, on)
         _state.update { it.copy(update = it.update.copy(daily = on)) }
         append(if (on) "Daily update check turned on." else "Daily update check turned off.")
-        // Turning it on checks now if one is due; after that, once a day.
-        if (on) Updater.checkIfDue(context)
+        worker.execute {
+            Updater.setDaily(context, on)
+            // Turning it on checks now if one is due; after that, once a day.
+            if (on) Updater.checkIfDue(context)
+        }
     }
 
     // ---- helpers ----
@@ -1251,6 +1274,15 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             while (logLines.size > LOG_LINES) logLines.removeFirst()
             _log.value = logLines.toList()
         }
+    }
+
+    /**
+     * Shows a switch's new value again once it is saved. A refresh that was
+     * already running on the worker read the old value, and its update can
+     * reach the screen after the switch moved; this one comes after it.
+     */
+    private fun keep(change: (UiState) -> UiState) {
+        main.post { _state.update(change) }
     }
 
     private fun sendToService(action: String) {
