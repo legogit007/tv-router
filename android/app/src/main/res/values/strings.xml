@@ -146,7 +146,7 @@
         <item quantity="other">%1$d servers noted</item>
     </plurals>
     <string name="finder_explainer">Notes servers that routed apps reach but no list knows, and marks those seen only around YouTube ads. It never blocks anything; the list is erased when you turn this off or routing stops. Read it from a computer: %1$s</string>
-    <string name="finder_read_cmd" translatable="false">adb shell content read --uri content://io.github.legogit007.tvrouter.import/candidates</string>
+    <string name="finder_read_cmd" translatable="false">adb shell content read --uri content://%1$s/candidates</string>
     <string name="adjump_service_label">TV Router ad jump</string>
     <string name="adjump_allow">Allow notification access</string>
     <string name="adjump_allow_steps">Opens Settings › Apps. Then: Special app access › Notification access › TV Router</string>
@@ -193,7 +193,7 @@
     <string name="countries_howto_title">Add a country</string>
     <string name="countries_howto">Download a WireGuard config, name it with the two-letter country code (for example IN.conf), and run this on your computer:</string>
     <!-- A shell command: the "-" characters must stay plain hyphens. -->
-    <string name="countries_howto_cmd" tools:ignore="TypographyDashes">adb shell \'content write --uri content://io.github.legogit007.tvrouter.import/IN\' &lt; IN.conf</string>
+    <string name="countries_howto_cmd" tools:ignore="TypographyDashes">adb shell \'content write --uri content://%1$s/IN\' &lt; IN.conf</string>
     <string name="countries_howto_after">Then delete the .conf file from your computer.</string>
 
     <!-- Diagnostics pane -->

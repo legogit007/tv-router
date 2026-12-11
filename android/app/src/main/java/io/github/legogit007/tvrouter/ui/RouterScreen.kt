@@ -2825,7 +2825,7 @@ private fun LazyListScope.addCountryHowTo() {
             }
         }
     }
-    item { ReadableText(stringResource(R.string.countries_howto_cmd), mono = true, reference = true) }
+    item { ReadableText(stringResource(R.string.countries_howto_cmd, importAuthority()), mono = true, reference = true) }
     item { ReadableText(stringResource(R.string.countries_howto_after), reference = true) }
 }
 
@@ -2886,7 +2886,10 @@ private fun FinderRow(state: UiState, stats: () -> LiveStats, actions: UiActions
         headlineContent = { Text(stringResource(R.string.finder)) },
         supportingContent = status?.let { { Text(it) } },
         trailingContent = { Switch(checked = state.finderOn && state.blockingOn, onCheckedChange = null) },
-        modifier = Modifier.info(info, stringResource(R.string.finder_explainer, stringResource(R.string.finder_read_cmd)))
+        modifier = Modifier.info(
+            info,
+            stringResource(R.string.finder_explainer, stringResource(R.string.finder_read_cmd, importAuthority()))
+        )
     )
 }
 
@@ -3024,3 +3027,10 @@ private fun LazyListState.hiddenAtBottom(fadePx: Float): Float {
     if (last.index < info.totalItemsCount - 1) return 1f
     return ((last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding)) / fadePx).coerceIn(0f, 1f)
 }
+
+/**
+ * The import provider's authority as the manifest builds it (`${applicationId}.import`), so the
+ * commands shown on screen address this copy of the app, including the separate test copy.
+ */
+@Composable
+private fun importAuthority(): String = LocalContext.current.packageName + ".import"

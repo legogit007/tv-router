@@ -13,6 +13,11 @@ how things work.
   recreates the screen (for example after you change the TV's language). No
   change to what you see or how routing works.
 
+### Fixed
+- The computer commands shown in Countries and Diagnostics now name this
+  copy of the app, so a separate test copy no longer points them at the
+  installed app.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added
