@@ -60,7 +60,18 @@ rm -rf /tmp/tvrouter-build && mkdir -p /tmp/tvrouter-build && cp -R golib /tmp/t
 ## 3. Build the app
 
 ```bash
-cd android && ./gradlew assembleRelease lintRelease testDebugUnitTest
+cd android && ./gradlew assembleRelease lintRelease testDebugUnitTest testDebugScreenshotTestDefaultTestSuite
+```
+
+The last task renders every screen preview (`app/src/screenshotTest`) and
+compares it with its reference image in `app/src/screenshotTestDefaultDebug/reference`,
+on the JVM with no TV or emulator
+([Compose Preview Screenshot Testing with test suites](https://developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites),
+experimental). When you change how a screen looks on purpose, record new
+references and check the new images before committing them:
+
+```bash
+cd android && ./gradlew updateDebugScreenshotTestDefaultTestSuite
 ```
 
 Gradle checks every downloaded dependency against
@@ -71,7 +82,7 @@ checksum changed. After deliberately changing a dependency, regenerate it and
 review the diff:
 
 ```bash
-cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest
+cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest updateDebugScreenshotTestDefaultTestSuite
 ```
 
 Gradle records only what it reads on your machine. To start the file over
