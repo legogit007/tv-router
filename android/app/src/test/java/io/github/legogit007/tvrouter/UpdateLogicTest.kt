@@ -74,6 +74,7 @@ class UpdateLogicTest {
             "### Install\n\nDownload `x.apk`\n\n### Verify\n- SHA"
         assertEquals("Security\n- A fix, with code.\n\nChanged\n- Thing", UpdateLogic.releaseNotes(body))
         assertEquals("No sections", UpdateLogic.releaseNotes("No sections"))
+        assertEquals("- One long\n  - Nested", UpdateLogic.releaseNotes("- One\n  long\n  - Nested"))
         assertEquals("abc…", UpdateLogic.releaseNotes("abcdef", max = 3))
     }
 

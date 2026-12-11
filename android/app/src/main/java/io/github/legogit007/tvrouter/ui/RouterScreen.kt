@@ -1672,6 +1672,17 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
     } else {
         null
     }
+    // A check that finds an update adds the Install row above Check for
+    // updates; if you're on Check, move to Install, so it's in view.
+    var checkFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(u.available) {
+        if (u.available != null && checkFocused) {
+            withFrameNanos {} // the new row is composed by the next frame
+            try {
+                first.requestFocus()
+            } catch (_: IllegalStateException) {}
+        }
+    }
     PaneList(modifier, stringResource(R.string.updates), info, stringResource(R.string.updates_about)) {
         if (!u.supported) {
             item { PaneText(stringResource(R.string.update_unsupported, u.current)) }
@@ -1685,7 +1696,7 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
         }
         val offer = u.available
         if (offer != null) {
-            item {
+            item(key = "install") {
                 val needsPermission = !u.canInstall
                 ListItem(
                     selected = false,
@@ -1725,7 +1736,7 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
                 )
             }
         }
-        item {
+        item(key = "check") {
             ListItem(
                 selected = false,
                 onClick = actions::checkForUpdates,
@@ -1742,10 +1753,11 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
                     Text(line.orEmpty(), color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified)
                 },
                 modifier = (if (offer == null) Modifier.focusRequester(first) else Modifier)
+                    .onFocusChanged { checkFocused = it.isFocused }
                     .info(info, stringResource(R.string.update_check_info))
             )
         }
-        item {
+        item(key = "daily") {
             ListItem(
                 selected = false,
                 onClick = actions::toggleDailyUpdates,
@@ -1756,8 +1768,8 @@ private fun UpdatesPane(u: UpdateUi, actions: UiActions, first: FocusRequester, 
             )
         }
         if (offer != null && u.notes.isNotBlank()) {
-            item { SectionHeader(stringResource(R.string.update_whats_new, offer)) }
-            item { ReadableText(u.notes, reference = true) }
+            item(key = "notes-header") { SectionHeader(stringResource(R.string.update_whats_new, offer)) }
+            item(key = "notes") { ReadableText(u.notes, reference = true) }
         }
     }
 }

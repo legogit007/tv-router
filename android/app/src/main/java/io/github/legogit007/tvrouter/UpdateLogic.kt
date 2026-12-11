@@ -84,7 +84,19 @@ object UpdateLogic {
     fun releaseNotes(body: String, max: Int = 3000): String {
         val lines = body.replace("\r\n", "\n").lines()
         val end = lines.indexOfFirst { it.trim() == "### Install" }.let { if (it < 0) lines.size else it }
-        val text = lines.take(end).joinToString("\n") { line ->
+        // An indented line that isn't a new list item continues the line above
+        // (a wrapped list item in the release notes): joined, it wraps on screen.
+        val joined = mutableListOf<String>()
+        for (line in lines.take(end)) {
+            val t = line.trim()
+            val continues = line.startsWith(" ") && t.isNotEmpty() && !t.startsWith("- ") && !t.startsWith("* ")
+            if (continues && joined.isNotEmpty() && joined.last().isNotBlank()) {
+                joined[joined.size - 1] = joined.last().trimEnd() + " " + t
+            } else {
+                joined += line
+            }
+        }
+        val text = joined.joinToString("\n") { line ->
             line.replace(HEADING, "").replace("**", "").replace("`", "")
         }.trim().replace(BLANKS, "\n\n")
         return if (text.length <= max) text else text.take(max).trimEnd() + "…"
