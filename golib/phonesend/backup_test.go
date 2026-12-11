@@ -296,6 +296,7 @@ func TestCheckBackupRefuses(t *testing.T) {
 		"other format":   strings.Replace(good, BackupFormat, "something-else", 1),
 		"newer version":  strings.Replace(good, `"version":1`, `"version":2`, 1),
 		"unknown field":  strings.Replace(good, `"format"`, `"extra":1,"format"`, 1),
+		"other case":     strings.Replace(good, `"allowed":`, `"allowed":["x y"],"Allowed":`, 1),
 		"bad country":    strings.Replace(good, `"UK":`, `"U1":`, 1),
 		"route, no such": strings.Replace(good, `"in.startv.hotstar":"IN"`, `"in.startv.hotstar":"US"`, 1),
 		"bad setting":    strings.Replace(good, `"blocking"`, `"somethingNew"`, 1),

@@ -99,6 +99,12 @@ type BackupSummary struct {
 	Allowed   int            `json:"allowed"`
 }
 
+// backupFields are Backup's JSON names, exactly.
+var backupFields = map[string]bool{
+	"format": true, "version": true, "created": true, "appVersion": true, "countries": true, "apps": true,
+	"routes": true, "settings": true, "blockLevels": true, "homeLevels": true, "allowed": true,
+}
+
 // Settings a backup may carry (Backup.kt writes the same names).
 var backupSettings = map[string]bool{
 	"blocking": true, "findTrackers": true, "listAutoUpdate": true, "adJump": true,
@@ -123,6 +129,17 @@ func CheckBackup(payload string) (string, error) {
 }
 
 func checkBackup(payload []byte) (*Backup, *BackupSummary, error) {
+	// Go matches field names regardless of case, but the app reads only the
+	// exact names: refuse any other spelling, so both read the same fields.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &keys); err != nil {
+		return nil, nil, formError("This isn't a TV Router backup.")
+	}
+	for k := range keys {
+		if !backupFields[k] {
+			return nil, nil, formError("This isn't a TV Router backup.")
+		}
+	}
 	var b Backup
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.DisallowUnknownFields()

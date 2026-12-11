@@ -47,6 +47,9 @@ object Backup {
         )
     }
 
+    /** App and site names: letters, digits, dots, underscores and hyphens (phonesend checks each exactly). */
+    private val NAME = Regex("[A-Za-z0-9._-]{1,255}")
+
     /** The limits the Go side checks (phonesend.checkBackup). */
     private const val MAX_LEVELS = 1000
     private const val MAX_ALLOWED = 5000
@@ -131,9 +134,14 @@ object Backup {
         }
     }
 
-    /** Checks every config before anything changes. */
+    /** Checks every config, app and site name before anything changes. */
     private fun check(json: String) {
-        val configs = configs(JSONObject(json))
+        val o = JSONObject(json)
+        val names = listOf("apps", "allowed").flatMap { k ->
+            o.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        }
+        require(names.all { NAME.matches(it) }) { "the backup has a name TV Router doesn't accept" }
+        val configs = configs(o)
         require(configs.isNotEmpty()) { "the backup has no countries" }
         for ((cc, list) in configs) {
             ConfigStore.checkCountry(cc)
