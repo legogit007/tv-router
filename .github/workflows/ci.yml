@@ -160,11 +160,38 @@ jobs:
             !~/.gradle/caches/modules-2/gc.properties
           key: gradle-modules-${{ runner.os }}-${{ github.job }}-${{ hashFiles('first/android/gradle/verification-metadata.xml', 'first/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-modules-${{ runner.os }}-${{ github.job }}-
-      - name: Build twice
+      - name: First build
+        working-directory: first
+        run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
+      # A build that reused the first one's work would hide a step that isn't
+      # deterministic: both would get its one output. So the second build has
+      # its own Gradle User Home (artifact transforms such as dexed libraries,
+      # compiled build scripts) and Go build cache. It reads the downloaded
+      # dependencies from a copy of the first build's, as Gradle's read-only
+      # dependency cache (without lock and gc files, as Gradle's docs ask), so
+      # nothing comes from Maven Central twice.
+      - name: Second build, sharing only downloads
+        working-directory: second/in/another/folder
         run: |
-          for dir in first second/in/another/folder; do
-            (cd "$dir" && scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease)
-          done
+          ro_cache="$RUNNER_TEMP/gradle-ro-cache"
+          mkdir -p "$ro_cache"
+          rsync -a --exclude '*.lock' --exclude gc.properties ~/.gradle/caches/modules-2 "$ro_cache/"
+          export GRADLE_RO_DEP_CACHE="$ro_cache"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home-second"
+          export GOCACHE="$RUNNER_TEMP/go-cache-second"
+          mkdir -p "$GRADLE_USER_HOME"
+          # The Gradle distribution the wrapper unpacked, instead of a second download.
+          cp -R ~/.gradle/wrapper "$GRADLE_USER_HOME/"
+          scripts/build-golib.sh
+          cd android
+          # --info names every transform; the log goes to a file as it is long.
+          if ! ../scripts/gradle-ci.sh --no-daemon --info assembleRelease > "$RUNNER_TEMP/second-build.log" 2>&1; then
+            tail -n 200 "$RUNNER_TEMP/second-build.log"
+            exit 1
+          fi
+          # Evidence that this build did its own work and downloaded nothing.
+          echo "Artifact transforms run: $(grep -c '^Transforming ' "$RUNNER_TEMP/second-build.log" || true)"
+          echo "Files downloaded: $(find "$GRADLE_USER_HOME/caches/modules-2/files-2.1" -type f 2>/dev/null | wc -l)"
       - name: Compare
         run: |
           sha256sum "first/$APK" "second/in/another/folder/$APK"
