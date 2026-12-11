@@ -8,11 +8,14 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,20 +33,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
@@ -51,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -63,10 +72,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -97,6 +109,7 @@ import io.github.legogit007.tvrouter.Privacy
 import io.github.legogit007.tvrouter.R
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Everything the screen shows. Built by MainActivity; no logic in here. */
 data class UiApp(
@@ -730,7 +743,12 @@ private fun LeftList(
                     headlineContent = { Text(stringResource(R.string.get_started)) },
                     supportingContent = { Text(pluralStringResource(R.plurals.get_started_progress, done, done, 3)) },
                     leadingContent = { Icon(painterResource(R.drawable.ic_checklist), contentDescription = null) },
+                    // The list's fallback while shown, as it is initial focus: after
+                    // Android's first-run notification prompt closed, focus came back
+                    // through the fallback and landed on Add an app, with this row
+                    // scrolled out of sight (seen on the TV).
                     modifier = Modifier
+                        .focusRequester(fallback)
                         .focusRequester(row(Dest.GetStarted))
                         .onFocusChanged { if (it.isFocused) onFocus(Dest.GetStarted) }
                 )
@@ -799,7 +817,7 @@ private fun LeftList(
                 },
                 leadingContent = { AppIcon(app.icon) },
                 modifier = Modifier
-                    .then(if (app.pkg == state.apps.first().pkg) Modifier.focusRequester(fallback) else Modifier)
+                    .then(if (!showGetStarted && app.pkg == state.apps.first().pkg) Modifier.focusRequester(fallback) else Modifier)
                     .focusRequester(row(dest))
                     .semantics(mergeDescendants = true) { contentDescription = description }
                     .onFocusChanged {
@@ -815,7 +833,7 @@ private fun LeftList(
                 headlineContent = { Text(stringResource(R.string.add_app)) },
                 leadingContent = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
                 modifier = Modifier
-                    .then(if (state.apps.isEmpty()) Modifier.focusRequester(fallback) else Modifier)
+                    .then(if (!showGetStarted && state.apps.isEmpty()) Modifier.focusRequester(fallback) else Modifier)
                     .focusRequester(row(Dest.Add))
                     .onFocusChanged { if (it.isFocused) onFocus(Dest.Add) }
             )
@@ -935,7 +953,7 @@ private fun RightPane(
             // Focus starts on the first step that isn't done.
             val firstTodo = listOf(c, a, r).indexOfFirst { !it }.coerceAtLeast(0)
             PaneList(list, stringResource(R.string.get_started)) {
-                item { ReadableText(stringResource(R.string.get_started_intro)) }
+                item { PaneText(stringResource(R.string.get_started_intro)) }
                 item {
                     Step(
                         stringResource(R.string.step_country),
@@ -1187,11 +1205,15 @@ private fun RightPane(
                                 null
                             }
                         )
-                        ReadableText(parts.joinToString(" · "))
+                        PaneText(parts.joinToString(" · "))
                     }
                 }
                 item { SectionHeader(stringResource(R.string.connect_through)) }
                 val options = listOf<String?>(null) + state.countries
+                // Entering lands on the chosen option; on Normal connection if
+                // the chosen country is no longer in the list, so `first` is
+                // always attached and entering the pane never fails.
+                val landOn = app.country.takeIf { it in options }
                 items(options, key = { it ?: "normal" }) { cc ->
                     val chosen = app.country == cc
                     ListItem(
@@ -1201,11 +1223,11 @@ private fun RightPane(
                         // Selection shown by a radio icon, not colour alone (Lists guide).
                         // onClick = null: the row is the single focus/TalkBack target.
                         trailingContent = { RadioButton(selected = chosen, onClick = null) },
-                        modifier = (if (chosen) Modifier.focusRequester(first) else Modifier)
+                        modifier = (if (cc == landOn) Modifier.focusRequester(first) else Modifier)
                             .info(info, if (cc == null) stringResource(R.string.normal_connection_info) else null)
                     )
                 }
-                if (state.countries.isEmpty()) item { ReadableText(stringResource(R.string.no_countries_yet)) }
+                if (state.countries.isEmpty()) item { PaneText(stringResource(R.string.no_countries_yet)) }
                 // Per-app blocking level and "Something broke". An app on the normal
                 // connection has its own level (Off by default): any other level
                 // puts it in the VPN on the direct exit, still on the normal connection.
@@ -1309,13 +1331,8 @@ private fun RightPane(
         }
 
         Dest.Add -> PaneList(list, stringResource(R.string.add_app), info) {
-            item {
-                ReadableText(
-                    stringResource(R.string.add_app_hint),
-                    modifier = if (state.candidates.isEmpty()) Modifier.focusRequester(first) else Modifier
-                )
-            }
-            if (state.candidates.isEmpty()) item { ReadableText(stringResource(R.string.add_app_empty)) }
+            item { PaneText(stringResource(R.string.add_app_hint)) }
+            if (state.candidates.isEmpty()) item { PaneText(stringResource(R.string.add_app_empty)) }
             items(state.candidates, key = { it.pkg }) { app ->
                 ListItem(
                     selected = false,
@@ -1325,7 +1342,8 @@ private fun RightPane(
                     modifier = if (app == state.candidates.first()) Modifier.focusRequester(first) else Modifier
                 )
             }
-            // Last, so focus still lands on the first app as before.
+            // Last, so focus still lands on the first app as before; with no
+            // apps to add, entering lands here.
             item(key = "show_all") {
                 // Switching adds or removes apps above this row while the list
                 // keeps its scroll position, which pushed the focused row off
@@ -1346,7 +1364,7 @@ private fun RightPane(
                         Text(stringResource(if (state.showAllApps) R.string.show_all_apps_on else R.string.show_all_apps_off))
                     },
                     trailingContent = { Switch(checked = state.showAllApps, onCheckedChange = null) },
-                    modifier = Modifier
+                    modifier = (if (state.candidates.isEmpty()) Modifier.focusRequester(first) else Modifier)
                         .bringIntoViewRequester(bring)
                         .onFocusChanged { focused = it.isFocused }
                         .info(info, stringResource(R.string.show_all_apps_info))
@@ -1355,7 +1373,7 @@ private fun RightPane(
         }
 
         Dest.Countries -> PaneList(list, stringResource(R.string.countries), info) {
-            if (state.countries.isEmpty()) item { ReadableText(stringResource(R.string.countries_empty)) }
+            if (state.countries.isEmpty()) item { PaneText(stringResource(R.string.countries_empty)) }
             item {
                 ListItem(
                     selected = false,
@@ -1363,8 +1381,9 @@ private fun RightPane(
                     headlineContent = { Text(stringResource(R.string.phone_send)) },
                     supportingContent = { Text(stringResource(R.string.phone_send_hint)) },
                     leadingContent = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                    modifier = (if (state.countries.isEmpty()) Modifier.focusRequester(first) else Modifier)
-                        .info(info, stringResource(R.string.phone_send_info))
+                    // Entering lands here, the pane's first control, rather
+                    // than on a country's status row.
+                    modifier = Modifier.focusRequester(first).info(info, stringResource(R.string.phone_send_info))
                 )
             }
             // Test each country's tunnel speed (routing must be off).
@@ -1420,9 +1439,9 @@ private fun RightPane(
                     else -> base
                 }
                 val status = state.speedResults[cc]?.let { stringResource(R.string.country_last_test, withSpares, it) } ?: withSpares
-                // Status only, nothing to press: a readable row, not a button
-                // that does nothing.
-                Readable(if (cc == state.countries.first()) Modifier.focusRequester(first) else Modifier) {
+                // Status only, nothing to press: a status row (see Readable),
+                // not a button that does nothing.
+                Readable {
                     Column {
                         Text(countryName(cc), style = MaterialTheme.typography.titleMedium)
                         // Red, with words, when the server doesn't answer (Color on
@@ -1505,13 +1524,13 @@ private fun RightPane(
             item { Topic(stringResource(R.string.topic_accounts), stringResource(R.string.privacy_accounts)) }
             addCountryHowTo()
             item { SectionHeader(stringResource(R.string.log_header)) }
-            if (logCount == 0) item { ReadableText(stringResource(R.string.log_empty)) }
-            // Newest first. Each line can take focus, so the D-pad scrolls
-            // through the whole log.
+            if (logCount == 0) item { ReadableText(stringResource(R.string.log_empty), reference = true) }
+            // Newest first. Each line can take focus while the pane is longer
+            // than the screen, so the D-pad scrolls through the whole log.
             items(logCount) { i ->
                 // A row may read once more after Clear log, before the list drops it.
                 val line by rememberLive(log, i) { it.newestFirst(i) }
-                ReadableText(line, mono = true)
+                ReadableText(line, mono = true, reference = true)
             }
         }
     }
@@ -1520,8 +1539,9 @@ private fun RightPane(
 /**
  * "Send from phone": QR code + address, or, once a config
  * arrives, the confirmation. Focus starts on "Don't import" so a stray OK
- * press can't import a config you didn't look at. Every line of text can
- * take focus, so it stays reachable at large text sizes.
+ * press can't import a config you didn't look at. Only the buttons take
+ * focus; the instructions are a [ScrollingText], which becomes a focus stop
+ * only if it doesn't fit (large text sizes), so it's still all reachable.
  */
 @Composable
 private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
@@ -1545,23 +1565,22 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
         Text(stringResource(R.string.phone_send), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
         if (pending != null) {
-            LazyColumn(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item {
-                    Readable {
-                        Text(
-                            stringResource(R.string.phone_confirm_title, countryName(pending.country), pending.country),
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-                }
-                item { ReadableText(stringResource(R.string.phone_confirm_from, pending.fromIp)) }
-                item { ReadableText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", "))) }
-                item { ReadableText(stringResource(R.string.phone_confirm_address, pending.addresses.joinToString(", "))) }
-                val canSpare = pending.replaces && pending.spares < ConfigStore.MAX_SPARES
-                if (pending.replaces) {
-                    item {
-                        ReadableText(
-                            if (canSpare) {
+            Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // The question's details: read, not pressed.
+                ScrollingText(Modifier.weight(1f, fill = false)) {
+                    Text(
+                        stringResource(R.string.phone_confirm_title, countryName(pending.country), pending.country),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = RowText, vertical = 6.dp)
+                    )
+                    PaneText(stringResource(R.string.phone_confirm_from, pending.fromIp))
+                    PaneText(stringResource(R.string.phone_confirm_server, pending.endpoints.joinToString(", ")))
+                    PaneText(stringResource(R.string.phone_confirm_address, pending.addresses.joinToString(", ")))
+                    val canSpareText = pending.spares < ConfigStore.MAX_SPARES
+                    if (pending.replaces) {
+                        PaneText(
+                            if (canSpareText) {
                                 stringResource(R.string.phone_confirm_replaces, countryName(pending.country))
                             } else {
                                 pluralStringResource(
@@ -1573,35 +1592,30 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                             }
                         )
                     }
+                    PaneText(stringResource(R.string.phone_confirm_check))
                 }
-                item { ReadableText(stringResource(R.string.phone_confirm_check)) }
-                item { Spacer(Modifier.height(8.dp)) }
-                item {
-                    ListItem(
-                        selected = false,
-                        onClick = { actions.answerPhoneImport(false, false) },
-                        headlineContent = { Text(stringResource(R.string.phone_reject)) },
-                        modifier = Modifier.focusRequester(focus)
-                    )
-                }
-                item {
-                    ListItem(
-                        selected = false,
-                        onClick = { actions.answerPhoneImport(true, false) },
-                        headlineContent = { Text(stringResource(if (pending.replaces) R.string.phone_replace else R.string.phone_accept)) }
-                    )
-                }
+                Spacer(Modifier.height(8.dp))
+                val canSpare = pending.replaces && pending.spares < ConfigStore.MAX_SPARES
+                ListItem(
+                    selected = false,
+                    onClick = { actions.answerPhoneImport(false, false) },
+                    headlineContent = { Text(stringResource(R.string.phone_reject)) },
+                    modifier = Modifier.focusRequester(focus)
+                )
+                ListItem(
+                    selected = false,
+                    onClick = { actions.answerPhoneImport(true, false) },
+                    headlineContent = { Text(stringResource(if (pending.replaces) R.string.phone_replace else R.string.phone_accept)) }
+                )
                 if (canSpare) {
-                    item {
-                        ListItem(
-                            selected = false,
-                            onClick = { actions.answerPhoneImport(true, true) },
-                            headlineContent = { Text(stringResource(R.string.phone_add_spare)) },
-                            supportingContent = {
-                                Text(pluralStringResource(R.plurals.phone_spare_count, pending.spares, pending.spares))
-                            }
-                        )
-                    }
+                    ListItem(
+                        selected = false,
+                        onClick = { actions.answerPhoneImport(true, true) },
+                        headlineContent = { Text(stringResource(R.string.phone_add_spare)) },
+                        supportingContent = {
+                            Text(pluralStringResource(R.plurals.phone_spare_count, pending.spares, pending.spares))
+                        }
+                    )
                 }
             }
             return@Column
@@ -1627,24 +1641,30 @@ private fun PhoneScreen(phone: PhoneUi, actions: UiActions) {
                     modifier = Modifier.width(260.dp).semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item { PhoneStep(stringResource(R.string.phone_step1_title)) }
-                item { ReadableText(stringResource(R.string.phone_step1)) }
-                item { ReadableText(phone.url, mono = true) }
-                item { PhoneStep(stringResource(R.string.phone_step2_title)) }
-                item { ReadableText(stringResource(R.string.phone_step2)) }
-                item { ReadableText(stringResource(R.string.phone_encrypted)) }
-                if (phone.connectedFrom == null) item { ReadableText(stringResource(R.string.phone_trouble)) }
-                item { TimeLeft(phone.expiresAtMillis) }
-                phone.message?.let { m -> item { ReadableText(m) } }
-                item {
-                    ListItem(
-                        selected = false,
-                        onClick = actions::stopPhoneImport,
-                        headlineContent = { Text(stringResource(R.string.phone_stop)) },
-                        modifier = Modifier.focusRequester(focus)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScrollingText(Modifier.weight(1f, fill = false)) {
+                    PhoneStep(stringResource(R.string.phone_step1_title))
+                    PaneText(stringResource(R.string.phone_step1))
+                    // The address to type: full contrast, monospace.
+                    Text(
+                        phone.url,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = RowText, vertical = 6.dp)
                     )
+                    PhoneStep(stringResource(R.string.phone_step2_title))
+                    PaneText(stringResource(R.string.phone_step2))
+                    PaneText(stringResource(R.string.phone_encrypted))
+                    if (phone.connectedFrom == null) PaneText(stringResource(R.string.phone_trouble))
+                    phone.message?.let { PaneText(it) }
                 }
+                TimeLeft(phone.expiresAtMillis)
+                ListItem(
+                    selected = false,
+                    onClick = actions::stopPhoneImport,
+                    headlineContent = { Text(stringResource(R.string.phone_stop)) },
+                    modifier = Modifier.focusRequester(focus)
+                )
             }
         }
     }
@@ -1665,19 +1685,18 @@ private fun TimeLeft(expiresAtMillis: Long) {
         }
     }
     val left = ((expiresAtMillis - now) / 1000).coerceAtLeast(0)
-    ReadableText(stringResource(R.string.phone_time_left, left / 60, left % 60))
+    PaneText(stringResource(R.string.phone_time_left, left / 60, left % 60))
 }
 
-/** A numbered step heading on the phone screen; focusable like other text. */
+/** A numbered step heading on the phone screen, in the primary colour. */
 @Composable
 private fun PhoneStep(text: String) {
-    Readable(Modifier.padding(top = 8.dp)) {
-        // Primary colour, except on the focus highlight (inverse surface),
-        // where Readable's content colour keeps it readable.
-        val cs = MaterialTheme.colorScheme
-        val onHighlight = LocalContentColor.current == cs.inverseOnSurface
-        Text(text, style = MaterialTheme.typography.titleMedium, color = if (onHighlight) cs.inverseOnSurface else cs.primary)
-    }
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = RowText, end = RowText, top = 14.dp, bottom = 6.dp)
+    )
 }
 
 /**
@@ -1697,14 +1716,33 @@ private fun PaneList(modifier: Modifier, title: String, info: PaneInfo? = null, 
             modifier = Modifier.padding(bottom = 8.dp)
         )
         val listState = rememberLazyListState()
+        val focusManager = LocalFocusManager.current
+        val scope = rememberCoroutineScope()
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(
-                modifier,
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                content()
+            // Whether the list is longer than its space, for reference text (see Readable).
+            val overflows = remember(listState) { { listState.canScrollForward || listState.canScrollBackward } }
+            CompositionLocalProvider(LocalListOverflows provides overflows) {
+                LazyColumn(
+                    // Up on the pane's first control: nothing above takes focus
+                    // (intro text, headers), and a focused row is only scrolled
+                    // just into view, so text above it could stay hidden. Reached
+                    // here only when no row used the key; Up moves focus as it
+                    // would anyway, and where there's nowhere to go, the list
+                    // scrolls back to its top instead (Navigation on TV: the D-pad
+                    // must "scroll the whole list").
+                    modifier.onKeyEvent { e ->
+                        if (e.key != Key.DirectionUp || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        if (!focusManager.moveFocus(FocusDirection.Up) && listState.canScrollBackward) {
+                            scope.launch { listState.animateScrollToItem(0) }
+                        }
+                        true
+                    },
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    content()
+                }
             }
             EdgeFades(listState)
         }
@@ -1791,7 +1829,7 @@ private fun InfoStrip(info: PaneInfo, about: String?) {
 /** A titled paragraph (or several) for Diagnostics › How it works: the title says what it's about. */
 @Composable
 private fun Topic(title: String, vararg paragraphs: String) {
-    Readable {
+    Readable(reference = true) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             paragraphs.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -1885,25 +1923,37 @@ private fun FooterDivider() {
     )
 }
 
+/** Whether the pane list around a row is longer than its space (PaneList); read by [Readable]. */
+private val LocalListOverflows = compositionLocalOf<() -> Boolean> { { true } }
+
 /** Where tv-material ListItem puts its text: 16dp in from the row's edge (measured with uiautomator on the TV). */
 private val RowText = 16.dp
 
 /**
- * Text that can take D-pad focus, so lists scroll to it and TalkBack reads it
- * (TV navigation: "navigate to all visible controls", lists scroll
- * with the D-pad). Focus uses the same inverse highlight as tv-material list
- * items (Navigation: "a uniform scheme for indicating focus"). Not clickable.
+ * A row that can take D-pad focus without being a control. Only for two
+ * things: a status row in a list (a country, a permission, a passed check),
+ * the way Google TV's Settings › About lists Model and version as rows; and
+ * long reference text at the end of a pane with no control after it
+ * (Diagnostics › How it works, the log, how to add a country over adb),
+ * which the D-pad couldn't scroll to otherwise (Navigation on TV: up and
+ * down must "scroll the whole list"). [reference] text is a focus stop only
+ * while its list is longer than the screen.
+ * Explanations next to controls use [PaneText], which never takes focus.
+ * Focus uses the same inverse highlight as tv-material list items. Not clickable.
  */
 @Composable
-private fun Readable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun Readable(modifier: Modifier = Modifier, reference: Boolean = false, content: @Composable () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    // Reference text is a focus stop only while its list is longer than the
+    // screen (a pane that fits shows it all without one).
+    val overflows = LocalListOverflows.current
     Box(
         modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {}
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
+            .focusable(enabled = !reference || overflows())
             .clip(RoundedCornerShape(8.dp))
             .background(if (focused) cs.inverseSurface else Color.Transparent)
             .padding(horizontal = RowText, vertical = 6.dp)
@@ -1914,9 +1964,75 @@ private fun Readable(modifier: Modifier = Modifier, content: @Composable () -> U
     }
 }
 
+/**
+ * Text that explains a pane or a control: never takes focus, so the focus
+ * highlight only ever sits on something you can act on (Navigation on TV:
+ * "always have an item in focus that a user can take action on"; Google
+ * TV's own Settings keep explanations out of the focus order too). Same
+ * padding and colour as [ReadableText], so swapping one for the other
+ * doesn't move anything on screen.
+ */
 @Composable
-private fun ReadableText(text: String, modifier: Modifier = Modifier, mono: Boolean = false) {
-    Readable(modifier) {
+private fun PaneText(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = RowText, vertical = 6.dp)
+    )
+}
+
+/**
+ * Text that may be taller than its space (the phone screen at large text
+ * sizes). It takes focus only while it actually overflows, so normally it's
+ * plain text and focus stays on the controls; when it does overflow, it's one
+ * focus stop whose Up/Down scroll it a third of its height at a time, and
+ * Up/Down at either end move focus on as usual (Navigation on TV: the D-pad
+ * must "scroll the whole list"). A focus outline marks it while focused.
+ */
+@Composable
+private fun ScrollingText(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    var height by remember { mutableIntStateOf(0) }
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .fillMaxWidth()
+            .onSizeChanged { height = it.height }
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { e ->
+                if (!focused || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val step = height / 3f
+                when {
+                    e.key == Key.DirectionDown && scroll.canScrollForward -> {
+                        scope.launch { scroll.animateScrollBy(step) }
+                        true
+                    }
+
+                    e.key == Key.DirectionUp && scroll.canScrollBackward -> {
+                        scope.launch { scroll.animateScrollBy(-step) }
+                        true
+                    }
+
+                    else -> false
+                }
+            }
+            .focusable(enabled = scroll.maxValue > 0)
+            .border(2.dp, if (focused) cs.border else Color.Transparent, RoundedCornerShape(12.dp))
+            .verticalScroll(scroll),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides cs.onSurfaceVariant) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ReadableText(text: String, modifier: Modifier = Modifier, mono: Boolean = false, reference: Boolean = false) {
+    Readable(modifier, reference) {
         Text(
             text,
             // Monospace text uses body size too, not 12 sp small print.
@@ -1971,9 +2087,9 @@ private fun PrivacyPane(
                 modifier = Modifier.info(info, stringResource(R.string.privacy_tz_info))
             )
         }
-        item { ReadableText(stringResource(R.string.privacy_language_tv, p.deviceLanguage)) }
+        item { PaneText(stringResource(R.string.privacy_language_tv, p.deviceLanguage)) }
 
-        if (p.apps.isEmpty()) item { ReadableText(stringResource(R.string.privacy_no_routed_apps)) }
+        if (p.apps.isEmpty()) item { PaneText(stringResource(R.string.privacy_no_routed_apps)) }
         p.apps.forEach { a ->
             item(key = "h:" + a.pkg) { SectionHeader(stringResource(R.string.privacy_app_header, a.label, countryName(a.country))) }
             item(key = "acc:" + a.pkg) {
@@ -2009,7 +2125,7 @@ private fun PrivacyPane(
 
         item { SectionHeader(stringResource(R.string.privacy_network)) }
         if (!state.routingOn) {
-            item { ReadableText(stringResource(R.string.privacy_network_off)) }
+            item { PaneText(stringResource(R.string.privacy_network_off)) }
         } else {
             item {
                 val dns by rememberLive(stats) { it.dnsLookups }
@@ -2148,7 +2264,7 @@ private fun PermissionRow(e: PermEntry, info: PaneInfo, isFirst: Boolean, first:
 /** Adding a country over adb: the Countries empty state, and Diagnostics › How it works. */
 private fun LazyListScope.addCountryHowTo() {
     item {
-        Readable {
+        Readable(reference = true) {
             Column {
                 Text(stringResource(R.string.countries_howto_title), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
@@ -2156,8 +2272,8 @@ private fun LazyListScope.addCountryHowTo() {
             }
         }
     }
-    item { ReadableText(stringResource(R.string.countries_howto_cmd), mono = true) }
-    item { ReadableText(stringResource(R.string.countries_howto_after)) }
+    item { ReadableText(stringResource(R.string.countries_howto_cmd), mono = true, reference = true) }
+    item { ReadableText(stringResource(R.string.countries_howto_after), reference = true) }
 }
 
 /** A check you can act on: icon + "OK"/"Check" in words, opens the system screen. */
