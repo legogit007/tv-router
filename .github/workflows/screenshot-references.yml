@@ -57,6 +57,24 @@ jobs:
           gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \
             -o ../android/app/libs/golib.aar ./wgprobe ./tvroute ./phonesend
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Downloaded dependencies are cached by the next step instead.
+          gradle-home-cache-excludes: caches/modules-2
+      # Dependency verification makes Gradle read every cached .pom and
+      # .module file again, so a cache missing them means downloading them
+      # from Maven Central on every run, which it rate-limits. setup-gradle's
+      # own dependency entries lost those files between runs. This entry's key
+      # changes exactly when verification-metadata.xml (every file the build
+      # may download) or the Gradle version changes; it is saved only after a
+      # successful job, and an existing entry is never replaced.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-modules-${{ runner.os }}-${{ github.job }}-${{ hashFiles('android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-modules-${{ runner.os }}-${{ github.job }}-
       # The old images are removed first, so the artifact holds exactly the
       # current previews and a deleted preview's image doesn't linger.
       - name: Record the reference images
