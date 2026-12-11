@@ -5,9 +5,10 @@
 // and a tracker branch that is stopped (red shield). No third-party names or logos.
 //
 //   swiftc -O -parse-as-library branding/LogoGeometry.swift branding/hero.swift -o /tmp/tvr-hero
-//   /tmp/tvr-hero branding
+//   LEXEND_TTF=/path/to/Lexend[wght].ttf /tmp/tvr-hero branding
 //
-// The Roboto font file can be set with ROBOTO_TTF (default: Android Studio's copy).
+// Text is Roboto, set with ROBOTO_TTF (default: Android Studio's copy); the
+// "TV Router" wordmark is Lexend SemiBold, set with LEXEND_TTF (as in logo.swift).
 import Foundation
 import CoreGraphics
 import CoreText
@@ -36,6 +37,14 @@ func font(_ size: CGFloat, _ weight: CGFloat) -> CTFont {
     let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ROBOTO_TTF"] ?? "/Applications/Android Studio.app/Contents/plugins/design-tools/resources/layoutlib/data/fonts/Roboto-Regular.ttf")
     let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as! [CTFontDescriptor]
     let d = CTFontDescriptorCreateCopyWithAttributes(descs[0], [kCTFontVariationAttribute: [0x77676874: weight]] as CFDictionary)
+    return CTFontCreateWithFontDescriptor(d, size, nil)
+}
+func wordmarkFont(_ size: CGFloat) -> CTFont {
+    guard let file = ProcessInfo.processInfo.environment["LEXEND_TTF"] else {
+        fatalError("Set LEXEND_TTF to Lexend[wght].ttf (github.com/google/fonts, ofl/lexend)")
+    }
+    let descs = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: file) as CFURL) as! [CTFontDescriptor]
+    let d = CTFontDescriptorCreateCopyWithAttributes(descs[0], [kCTFontVariationAttribute: [0x77676874: 600]] as CFDictionary)
     return CTFontCreateWithFontDescriptor(d, size, nil)
 }
 func line(_ s: String, _ f: CTFont, _ color: CGColor, tracking: CGFloat = 0) -> CTLine {
@@ -189,7 +198,7 @@ func hero(_ k: CGFloat, _ path: String) {
     text(c, ebText, eb, AMBER, x: 98, baseline: 132, tracking: 1.6)
 
     mark(c, x: 86, y: 170, h: 79)
-    text(c, "TV Router", font(80, 700), TEXT, x: 200, baseline: 238, tracking: -1.5)
+    text(c, "TV Router", wordmarkFont(70), TEXT, x: 200, baseline: 236, tracking: -0.8)
     text(c, "One TV, each app on its own route.", font(30, 500), TEXT, x: 86, baseline: 318)
     text(c, "Give each app on your Android TV its own", font(21, 400), MUTED, x: 86, baseline: 366)
     text(c, "WireGuard connection, and block the trackers.", font(21, 400), MUTED, x: 86, baseline: 396)

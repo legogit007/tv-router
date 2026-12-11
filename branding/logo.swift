@@ -2,11 +2,12 @@
 // the TV banner at each density, the SVG masters and the PNG exports.
 //
 //   swiftc -O -parse-as-library branding/LogoGeometry.swift branding/logo.swift -o /tmp/tvr-logo
-//   /tmp/tvr-logo .                    # run from the repository root
-//   /tmp/tvr-logo . /tmp/previews      # also writes mask previews to check by eye
+//   LEXEND_TTF=/path/to/Lexend[wght].ttf /tmp/tvr-logo .   # run from the repository root
+//   (add a second argument, a folder, to also write mask previews to check by eye)
 //
-// The wordmark is Roboto (Apache 2.0), turned into outlines so the SVGs need no
-// font. Set ROBOTO_TTF to its file (default: Android Studio's copy).
+// The wordmark is Lexend SemiBold (SIL Open Font License 1.1), turned into
+// outlines so the SVGs need no font. Set LEXEND_TTF to the variable font file,
+// Lexend[wght].ttf from github.com/google/fonts (ofl/lexend).
 import Foundation
 import CoreGraphics
 import CoreText
@@ -31,16 +32,17 @@ func write(_ s: String, _ path: String) {
 }
 
 // MARK: wordmark
-func roboto(_ size: CGFloat, weight: CGFloat) -> CTFont {
-    let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ROBOTO_TTF"]
-        ?? "/Applications/Android Studio.app/Contents/plugins/design-tools/resources/layoutlib/data/fonts/Roboto-Regular.ttf")
-    let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as! [CTFontDescriptor]
+func lexend(_ size: CGFloat, weight: CGFloat) -> CTFont {
+    guard let file = ProcessInfo.processInfo.environment["LEXEND_TTF"] else {
+        fatalError("Set LEXEND_TTF to Lexend[wght].ttf (github.com/google/fonts, ofl/lexend)")
+    }
+    let descs = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: file) as CFURL) as! [CTFontDescriptor]
     let d = CTFontDescriptorCreateCopyWithAttributes(descs[0], [kCTFontVariationAttribute: [0x77676874: weight]] as CFDictionary)
     return CTFontCreateWithFontDescriptor(d, size, nil)
 }
 /// "TV Router" as outlines, baseline at y = 0, starting at x = 0 (y down).
 func wordmark(size: CGFloat) -> CGPath {
-    let font = roboto(size, weight: 600)
+    let font = lexend(size, weight: 600)
     let attr = NSAttributedString(string: "TV Router", attributes: [
         kCTFontAttributeName as NSAttributedString.Key: font,
         kCTKernAttributeName as NSAttributedString.Key: -0.012 * size])
@@ -65,12 +67,13 @@ struct Lockup { let markT: CGAffineTransform; let text: CGPath }
 /// Lays the lockup out centred in a 320 x 180 box (the TV banner at xhdpi).
 func bannerLockup() -> Lockup {
     let ink = Logo.inkBounds
-    let s = 74 / ink.height                       // mark is 74 of the 180 units tall
-    let text = wordmark(size: 40)
+    let s = 66 / ink.height                       // mark is 66 of the 180 units tall
+    let text = wordmark(size: 34)
     let tb = text.boundingBoxOfPath
-    let gap: CGFloat = 14
+    let gap: CGFloat = 12
     let total = ink.width * s + gap + tb.width
     let x0 = (320 - total) / 2
+    if ProcessInfo.processInfo.environment["LOGO_DEBUG"] != nil { print("banner lockup width", total, "side margin", x0) }
     let markT = CGAffineTransform(translationX: x0 - ink.minX * s, y: 90 - ink.midY * s).scaledBy(x: s, y: s)
     let tx = x0 + ink.width * s + gap - tb.minX
     let ty = 90 - tb.midY                          // centre the cap height on the mark
