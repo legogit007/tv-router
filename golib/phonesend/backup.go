@@ -109,6 +109,7 @@ var backupFields = map[string]bool{
 var backupSettings = map[string]bool{
 	"blocking": true, "findTrackers": true, "listAutoUpdate": true, "adJump": true,
 	"strictLocation": true, "localDevices": true, "showAllApps": true, "updateDaily": true,
+	"locationCheck": true,
 }
 
 var (

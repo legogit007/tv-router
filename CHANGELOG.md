@@ -8,6 +8,12 @@ how things work.
 ## [Unreleased]
 
 ### Added
+- Location check (Countries, off by default): shows which country Cloudflare,
+  MaxMind (via country.is), ipapi.is and proxycheck.io place each country's
+  exit IP in, and whether proxycheck.io lists it as a VPN or hosting address.
+  Every request goes through that country's tunnel, only when you select
+  Check locations. A country placed elsewhere is shown in words. You can save
+  your own proxycheck.io key for more checks a day.
 - Updates: TV Router checks this project's GitHub releases and installs a newer
   release itself, with the remote. It downloads the APK itself (not with
   Android's download manager, which can hang on Google TV) and installs it only

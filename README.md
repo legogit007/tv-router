@@ -54,8 +54,9 @@ Every app you don't choose keeps your normal connection, untouched.
 - **Ad jump for YouTube.** Moves YouTube's player past ads using its media
   session. Needs notification access; no notification is ever read.
 - **Checks you can run on the TV:** a privacy check of how an app could still
-  learn your real location, an exit-IP log, a speed test per country, and a
-  diagnostics log.
+  learn your real location, an exit-IP log, a speed test per country, an
+  opt-in location check (which country IP-location services place each exit
+  in, and whether they flag it as a VPN), and a diagnostics log.
 
 Built for the remote: two panes, large focus targets, everything reachable with
 the D-pad. Designed around Google's TV design guidelines.
@@ -210,7 +211,7 @@ golib/             Go library, bound to Android with gomobile
   cmd/exitcheck/   checks configs from a computer (desktop tool)
 android/           the Android TV app
 branding/          logo and image sources, rendered with Swift on macOS
-docs/              building, and the Send from phone design
+docs/              building, the Send from phone design and the location check
 scripts/           sign and install, and check the app on a TV over adb
 ```
 
