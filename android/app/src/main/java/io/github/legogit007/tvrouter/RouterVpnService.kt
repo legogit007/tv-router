@@ -14,10 +14,8 @@ import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.concurrent.CopyOnWriteArrayList
 import tvroute.Logger
 import tvroute.OwnerLookup
 import tvroute.Router
@@ -55,9 +53,6 @@ import tvroute.Tvroute
  */
 class RouterVpnService : VpnService() {
 
-    /** What the service is doing, so the screen shows real progress. */
-    enum class Phase { OFF, STARTING, ON, UPDATING }
-
     companion object {
         const val ACTION_START = "io.github.legogit007.tvrouter.START"
         const val ACTION_STOP = "io.github.legogit007.tvrouter.STOP"
@@ -65,7 +60,6 @@ class RouterVpnService : VpnService() {
 
         /** Why an automatic restart happened, logged by onStartCommand (GuardService). */
         const val EXTRA_REASON = "io.github.legogit007.tvrouter.REASON"
-        private const val TAG = "TvRouter"
         private const val CHANNEL = "routing"
         private const val NOTIFICATION_ID = 1
 
@@ -75,45 +69,6 @@ class RouterVpnService : VpnService() {
 
         /** How often strict mode re-reads routed apps' location access while routing runs. */
         private const val STRICT_CHECK_EVERY_MS = 30_000L
-
-        @Volatile var router: Router? = null
-            private set
-
-        /** Apps routed but blocked because their country's tunnel isn't up. */
-        @Volatile var blocked: List<String> = emptyList()
-            private set
-
-        /** Routed apps blocked by strict mode because they can see location. */
-        @Volatile var blockedPrivacy: List<String> = emptyList()
-            private set
-
-        /** Apps on the normal connection being filtered now (on the direct exit). */
-        @Volatile var filteredHome: List<String> = emptyList()
-            private set
-
-        val listeners = CopyOnWriteArrayList<(String) -> Unit>()
-
-        /**
-         * The last log lines, in memory only, for the adb "status" read
-         * (ImportProvider) when the screen isn't open. Same lines as the
-         * in-app log; never key material.
-         */
-        private val recent = ArrayDeque<String>()
-        private const val RECENT_LINES = 200
-
-        fun recentLog(): List<String> = synchronized(recent) { recent.toList() }
-
-        @Volatile var phase: Phase = Phase.OFF
-            private set
-
-        /** Called (any thread) whenever [phase] or the stored countries change. */
-        val stateListeners = CopyOnWriteArrayList<() -> Unit>()
-
-        /**
-         * Problems the viewer must see on the TV screen, not only in the
-         * Diagnostics log (NN/g heuristics 1 and 9). Also logged.
-         */
-        val noticeListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
         /** Set while the service exists: posts the Routing notification again. */
         @Volatile private var repost: (() -> Unit)? = null
@@ -128,29 +83,6 @@ class RouterVpnService : VpnService() {
             repost?.invoke()
         }
 
-        fun notice(line: String) {
-            log(line)
-            for (l in noticeListeners) {
-                try {
-                    l(line)
-                } catch (_: Throwable) {}
-            }
-        }
-
-        private fun setPhase(p: Phase) {
-            phase = p
-            stateChanged()
-        }
-
-        /** Tells the screen to rebuild, e.g. after a config was imported over adb. */
-        fun stateChanged() {
-            for (l in stateListeners) {
-                try {
-                    l()
-                } catch (_: Throwable) {}
-            }
-        }
-
         /**
          * A country's config was replaced while routing runs (adb or phone
          * import): restart that tunnel with the new key now, instead of at
@@ -159,14 +91,14 @@ class RouterVpnService : VpnService() {
          * interface stays up, so nothing leaks meanwhile.
          */
         fun applyReimport(ctx: android.content.Context, country: String) {
-            if (router == null || country !in RouteStore(ctx).read().values) return
+            if (RoutingState.router == null || country !in RouteStore(ctx).read().values) return
             try {
                 // The VPN service is already in the foreground, so this is a
                 // start of a running service, not a new foreground start.
                 ctx.startService(Intent(ctx, RouterVpnService::class.java).setAction(ACTION_RESTART))
-                log("[$country] new config: restarting that tunnel with the new key.")
+                RoutingState.log("[$country] new config: restarting that tunnel with the new key.")
             } catch (e: Exception) {
-                log("[$country] new config saved; it applies at the next route change (${e.javaClass.simpleName}).")
+                RoutingState.log("[$country] new config saved; it applies at the next route change (${e.javaClass.simpleName}).")
             }
         }
 
@@ -175,36 +107,23 @@ class RouterVpnService : VpnService() {
          * the running service rebuilds routing from the stores.
          */
         fun restartIfRunning(ctx: android.content.Context, reason: String) {
-            if (router == null) return
+            if (RoutingState.router == null) return
             try {
                 ctx.startService(Intent(ctx, RouterVpnService::class.java).setAction(ACTION_RESTART))
-                log("$reason: applying it to routing now.")
+                RoutingState.log("$reason: applying it to routing now.")
             } catch (e: Exception) {
-                log("$reason: it applies the next time routing starts (${e.javaClass.simpleName}).")
-            }
-        }
-
-        /**
-         * Lines go to the in-app log. They reach logcat only in debug builds:
-         * they name apps, UIDs and destination addresses, and Android's "Log
-         * Info Disclosure" guidance says to sanitize logcat output in non-debug
-         * builds. Lines never contain key material.
-         */
-        fun log(line: String) {
-            if (BuildConfig.DEBUG) Log.i(TAG, line)
-            synchronized(recent) {
-                recent.addLast(line)
-                while (recent.size > RECENT_LINES) recent.removeFirst()
-            }
-            for (l in listeners) {
-                try {
-                    l(line)
-                } catch (_: Throwable) {}
+                RoutingState.log("$reason: it applies the next time routing starts (${e.javaClass.simpleName}).")
             }
         }
     }
 
     private enum class Outcome { ROUTING, NOTHING_TO_ROUTE, FAILED }
+
+    // Routing state lives in RoutingState; this service is its only writer.
+    private val router: Router? get() = RoutingState.router
+    private fun log(line: String) = RoutingState.log(line)
+    private fun notice(line: String) = RoutingState.notice(line)
+    private fun setPhase(p: RoutingState.Phase) = RoutingState.setPhase(p)
 
     /** Tasks can't crash the process (and with it the VPN): see SafeExecutor. */
     private val worker = SafeExecutor { e -> log("Unexpected error in the background: ${e.javaClass.simpleName}: ${e.message}") }
@@ -255,7 +174,7 @@ class RouterVpnService : VpnService() {
                 } else {
                     emptySet()
                 }
-                if (should == blockedPrivacy.toSet()) {
+                if (should == RoutingState.blockedPrivacy.toSet()) {
                     strictTried = null
                 } else if (should != strictTried) { // once per change: never a restart loop
                     strictTried = should
@@ -279,7 +198,7 @@ class RouterVpnService : VpnService() {
 
             ACTION_RESTART -> {
                 goForeground()
-                setPhase(if (router != null) Phase.UPDATING else Phase.STARTING)
+                setPhase(if (router != null) RoutingState.Phase.UPDATING else RoutingState.Phase.STARTING)
                 worker.execute { guarded { updateRouting() } }
             }
 
@@ -291,7 +210,7 @@ class RouterVpnService : VpnService() {
                 if (AutoStart.isWanted(this)) {
                     log("Always-on VPN: starting routing.")
                     goForeground()
-                    if (router == null) setPhase(Phase.STARTING)
+                    if (router == null) setPhase(RoutingState.Phase.STARTING)
                     worker.execute { guarded { startRouting() } }
                 } else if (router == null) {
                     log("Always-on VPN: routing is off in TV Router, so it stays off.")
@@ -304,7 +223,7 @@ class RouterVpnService : VpnService() {
             else -> {
                 intent?.getStringExtra(EXTRA_REASON)?.let { log("$it: restarting routing.") }
                 goForeground()
-                if (router == null) setPhase(Phase.STARTING)
+                if (router == null) setPhase(RoutingState.Phase.STARTING)
                 worker.execute { guarded { startRouting() } }
             }
         }
@@ -324,7 +243,7 @@ class RouterVpnService : VpnService() {
         } catch (e: Exception) {
             log("Unexpected error: ${e.javaClass.simpleName}: ${e.message}")
             notice(getString(R.string.notice_start_failed))
-            setPhase(if (router != null) Phase.ON else Phase.OFF)
+            setPhase(if (router != null) RoutingState.Phase.ON else RoutingState.Phase.OFF)
             if (router == null) stopSelfClean()
         }
     }
@@ -396,13 +315,13 @@ class RouterVpnService : VpnService() {
     private fun startRouting() {
         if (router != null) {
             log("Routing is already on.")
-            setPhase(Phase.ON)
+            setPhase(RoutingState.Phase.ON)
             return
         }
         val cm = getSystemService(ConnectivityManager::class.java)
         val r = Tvroute.newRouter(
             object : Logger {
-                override fun log(line: String) = RouterVpnService.log(line)
+                override fun log(line: String) = RoutingState.log(line)
             },
             object : OwnerLookup {
                 // Called from Go for every new flow; must never throw.
@@ -421,12 +340,12 @@ class RouterVpnService : VpnService() {
         if (applyRoutes(r, running = false) != Outcome.ROUTING) {
             r.stop()
             tunnelStamps.clear()
-            setPhase(Phase.OFF)
+            setPhase(RoutingState.Phase.OFF)
             stopSelfClean()
             return
         }
-        router = r
-        setPhase(Phase.ON)
+        RoutingState.setRouter(r)
+        setPhase(RoutingState.Phase.ON)
         // Exit-IP log (golib/tvroute/exitlog.go): each country's public IP
         // every 5 minutes, in memory only, so a "not available in your
         // location" can be matched to the exit IP of that moment.
@@ -442,7 +361,7 @@ class RouterVpnService : VpnService() {
                 notice(getString(R.string.notice_blocking_failed))
                 // Fail open for apps on the normal connection: take them out
                 // of the VPN instead of passing them through a broken filter.
-                if (filteredHome.isNotEmpty()) guarded { updateRouting() }
+                if (RoutingState.filteredHome.isNotEmpty()) guarded { updateRouting() }
             }
         }
         listTicks.removeCallbacks(listTick)
@@ -465,7 +384,7 @@ class RouterVpnService : VpnService() {
                 // Newly routed apps get their saved blocking level (a UID map change).
                 Blocking.applyLevels(this, r)
                 log("Routes updated without interrupting the VPN.")
-                setPhase(Phase.ON)
+                setPhase(RoutingState.Phase.ON)
             }
 
             Outcome.NOTHING_TO_ROUTE -> {
@@ -478,7 +397,7 @@ class RouterVpnService : VpnService() {
             // or was removed are dropped by the router rather than leaked.
             Outcome.FAILED -> {
                 notice(getString(R.string.notice_update_failed))
-                setPhase(Phase.ON)
+                setPhase(RoutingState.Phase.ON)
             }
         }
     }
@@ -643,9 +562,7 @@ class RouterVpnService : VpnService() {
             } catch (_: Exception) {}
             return Outcome.FAILED
         }
-        blocked = blockedNow
-        blockedPrivacy = privacyNow
-        filteredHome = homeNow
+        RoutingState.setApps(blockedNow, privacyNow, homeNow)
         return Outcome.ROUTING
     }
 
@@ -704,7 +621,7 @@ class RouterVpnService : VpnService() {
      */
     private fun updateDirect(lp: android.net.LinkProperties) {
         val r = router ?: return
-        if (filteredHome.isEmpty()) {
+        if (RoutingState.filteredHome.isEmpty()) {
             // Not running: it couldn't start before. Try again with the new details.
             if (Blocking.filteredHomeApps(this).isNotEmpty()) updateRouting()
             return
@@ -890,12 +807,8 @@ class RouterVpnService : VpnService() {
         directKey = null
         networkLp = null
         router?.stop()
-        router = null
         tunnelStamps.clear()
-        blocked = emptyList()
-        blockedPrivacy = emptyList()
-        filteredHome = emptyList()
-        setPhase(Phase.OFF)
+        RoutingState.stopped()
     }
 
     private fun stopSelfClean() {

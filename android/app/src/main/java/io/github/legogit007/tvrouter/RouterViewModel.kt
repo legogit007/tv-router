@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import io.github.legogit007.tvrouter.ui.AppPrivacy
 import io.github.legogit007.tvrouter.ui.BackupAskUi
 import io.github.legogit007.tvrouter.ui.BlockedSite
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,12 +96,6 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         })
     }
 
-    // Service log lines only go to the log; they don't rebuild the whole
-    // screen. Real state changes arrive through stateListener.
-    private val routeLog: (String) -> Unit = { append(it) }
-    private val stateListener: () -> Unit = { main.post { refresh() } }
-    private val noticeListener: (String) -> Unit = { line -> main.post { _state.update { it.copy(notice = line) } } }
-
     /** Updater progress. The install confirmation itself is MainActivity's. */
     private val updateListener: () -> Unit = {
         main.post { _state.update { it.copy(update = updateUi(it.update)) } }
@@ -142,9 +138,12 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     private var pendingRestore: PendingRestore? = null
 
     init {
-        RouterVpnService.listeners.add(routeLog)
-        RouterVpnService.stateListeners.add(stateListener)
-        RouterVpnService.noticeListeners.add(noticeListener)
+        // Routing's log lines only go to the log; they don't rebuild the whole
+        // screen. Real state changes arrive through RoutingState.changes.
+        // Collected on the main thread until the ViewModel is cleared.
+        viewModelScope.launch { RoutingState.log.collect { append(it) } }
+        viewModelScope.launch { RoutingState.changes.collect { refresh() } }
+        viewModelScope.launch { RoutingState.notices.collect { line -> _state.update { it.copy(notice = line) } } }
         Updater.listeners.add(updateListener)
         worker.execute {
             val wiped = store.wipeLegacyPlaintext()
@@ -154,9 +153,6 @@ class RouterViewModel(private val context: Application) : ViewModel() {
 
     override fun onCleared() {
         stopPhoneImport()
-        RouterVpnService.listeners.remove(routeLog)
-        RouterVpnService.stateListeners.remove(stateListener)
-        RouterVpnService.noticeListeners.remove(noticeListener)
         Updater.listeners.remove(updateListener)
         worker.execute { prober.stopAll() }
         worker.shutdown()
@@ -179,7 +175,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             delay(STATUS_EVERY_MS)
             if (demoStats) {
                 demoStatus()
-            } else if (RouterVpnService.router != null) {
+            } else if (RoutingState.router != null) {
                 refreshStatus()
             }
         }
@@ -193,10 +189,10 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val all = catalog.launchable()
             val byPkg = all.associateBy { it.pkg }
             val routeMap = routes.read()
-            val blocked = RouterVpnService.blocked.toSet()
+            val blocked = RoutingState.blocked.toSet()
             val added = routes.added().mapNotNull { byPkg[it] } // hides uninstalled apps
-            val blockedPrivacy = RouterVpnService.blockedPrivacy.toSet()
-            val filteredHome = RouterVpnService.filteredHome.toSet()
+            val blockedPrivacy = RoutingState.blockedPrivacy.toSet()
+            val filteredHome = RoutingState.filteredHome.toSet()
             val apps = added.map {
                 val routed = routeMap.containsKey(it.pkg)
                 UiApp(
@@ -219,14 +215,14 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             // example you removed its location permission in Settings), apply
             // it now rather than at the next route change.
             val strictKey = if (privacy.strict) privacy.apps.joinToString { "${it.pkg}:${it.location || it.nearby}" } else ""
-            if (lastStrictKey != null && strictKey != lastStrictKey && RouterVpnService.router != null) {
+            if (lastStrictKey != null && strictKey != lastStrictKey && RoutingState.router != null) {
                 main.post { sendToService(RouterVpnService.ACTION_RESTART) }
             }
             lastStrictKey = strictKey
             val showAll = catalog.showAll()
             val candidates = catalog.eligible(all, showAll).filter { c -> added.none { it.pkg == c.pkg } }
                 .map { UiApp(it.pkg, it.label, it.icon, null, false) }
-            val r = RouterVpnService.router
+            val r = RoutingState.router
             val tunnels = mutableMapOf<String, Long>()
             if (r != null) {
                 try {
@@ -239,11 +235,11 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             }
             val countries = store.countries()
             val spares = countries.associateWith { store.spareCount(it) }.filterValues { it > 0 }
-            val phase = when (RouterVpnService.phase) {
-                RouterVpnService.Phase.OFF -> RoutingPhase.OFF
-                RouterVpnService.Phase.STARTING -> RoutingPhase.STARTING
-                RouterVpnService.Phase.ON -> RoutingPhase.ON
-                RouterVpnService.Phase.UPDATING -> RoutingPhase.UPDATING
+            val phase = when (RoutingState.phase) {
+                RoutingState.Phase.OFF -> RoutingPhase.OFF
+                RoutingState.Phase.STARTING -> RoutingPhase.STARTING
+                RoutingState.Phase.ON -> RoutingPhase.ON
+                RoutingState.Phase.UPDATING -> RoutingPhase.UPDATING
             }
             val lists = Blocking.listsInfo(ctx)
             val permissions = Permissions.declared(ctx).map {
@@ -337,7 +333,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
     private fun refreshStatus() {
         if (worker.isShutdown) return
         worker.execute {
-            val r = RouterVpnService.router ?: return@execute
+            val r = RoutingState.router ?: return@execute
             val now = android.os.SystemClock.elapsedRealtime()
             val s = try {
                 JSONObject(r.statusJSON())
@@ -502,7 +498,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         // press meanwhile would only queue a contradictory command.
         val phase = _state.value.phase
         if (phase == RoutingPhase.STARTING || phase == RoutingPhase.UPDATING) return RoutingSwitch.IGNORE
-        if (RouterVpnService.router != null) {
+        if (RoutingState.router != null) {
             // Always stops, also with Always-on VPN set: Google TV has no VPN
             // settings screen (ACTION_VPN_SETTINGS resolves to nothing on the
             // Streamer), so the VPN guide's "send the user to Settings" would
@@ -579,7 +575,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                 // VPN guide: allowed lists only change with a new connection.
                 // The Routing row shows "Reconnecting…" until the service
                 // reports it is done.
-                if (RouterVpnService.router != null) sendToService(RouterVpnService.ACTION_RESTART)
+                if (RoutingState.router != null) sendToService(RouterVpnService.ACTION_RESTART)
                 refresh()
             }
         }
@@ -609,7 +605,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val wasInVpn = routes.read().containsKey(pkg) || pkg in Blocking.filteredHomeApps(context)
             routes.remove(pkg)
             main.post {
-                if (wasInVpn && RouterVpnService.router != null) sendToService(RouterVpnService.ACTION_RESTART)
+                if (wasInVpn && RoutingState.router != null) sendToService(RouterVpnService.ACTION_RESTART)
                 refresh()
             }
         }
@@ -620,7 +616,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         val on = !_state.value.blockingOn
         Blocking.setEnabled(context, on)
         _state.update { it.copy(blockingOn = on) }
-        val r = RouterVpnService.router ?: return
+        val r = RoutingState.router ?: return
         worker.execute {
             if (!Blocking.apply(context, r)) main.post { notice(context.getString(R.string.notice_blocking_failed)) }
             append(if (on) "Ad blocking turned on." else "Ad blocking turned off.")
@@ -628,7 +624,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             // with the switch (VPN guide: allowed lists change only with a
             // new interface).
             val wanted = Blocking.filteredHomeApps(context).filter(::isInstalled).toSet()
-            if (wanted != RouterVpnService.filteredHome.toSet()) main.post { sendToService(RouterVpnService.ACTION_RESTART) }
+            if (wanted != RoutingState.filteredHome.toSet()) main.post { sendToService(RouterVpnService.ACTION_RESTART) }
         }
     }
 
@@ -643,7 +639,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         _state.update { it.copy(localDevices = on) }
         append(if (on) "Local network access turned on." else "Local network access turned off.")
         // Routes are part of the VPN interface: rebuild it (no gap, see RouterVpnService).
-        if (RouterVpnService.router != null) sendToService(RouterVpnService.ACTION_RESTART)
+        if (RoutingState.router != null) sendToService(RouterVpnService.ACTION_RESTART)
     }
 
     fun setBlockLevel(pkg: String, level: Int) {
@@ -656,13 +652,13 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             } else {
                 Blocking.setHomeLevel(context, pkg, lvl)
             }
-            RouterVpnService.router?.let { Blocking.applyLevels(context, it) }
+            RoutingState.router?.let { Blocking.applyLevels(context, it) }
             append("Blocking for $pkg set to ${lvl.name.lowercase()}${if (routed) "" else " (normal connection)"}.")
             // On the normal connection, Off means outside the VPN: moving
             // between Off and a level rebuilds the VPN interface (no gap).
-            val joinsOrLeaves = !routed && (pkg in RouterVpnService.filteredHome) != (pkg in Blocking.filteredHomeApps(context))
+            val joinsOrLeaves = !routed && (pkg in RoutingState.filteredHome) != (pkg in Blocking.filteredHomeApps(context))
             main.post {
-                if (joinsOrLeaves && RouterVpnService.router != null) sendToService(RouterVpnService.ACTION_RESTART)
+                if (joinsOrLeaves && RoutingState.router != null) sendToService(RouterVpnService.ACTION_RESTART)
                 refresh()
             }
         }
@@ -690,7 +686,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         worker.execute {
             val paused = Blocking.pausedUntil(context, pkg) > 0
             if (paused) Blocking.resume(context, pkg) else Blocking.pause(context, pkg)
-            RouterVpnService.router?.let { Blocking.applyLevels(context, it) }
+            RoutingState.router?.let { Blocking.applyLevels(context, it) }
             append(if (paused) "Blocking resumed for $pkg." else "Blocking paused for 15 minutes for $pkg.")
             main.post { refresh() }
         }
@@ -726,14 +722,14 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         worker.execute {
             Blocking.setAutoUpdate(context, on)
             // Turning it on checks now; after that, once a day while routing runs.
-            if (on) Blocking.updateIfDue(context, RouterVpnService.router, force = true)
+            if (on) Blocking.updateIfDue(context, RoutingState.router, force = true)
         }
         _state.update { it.copy(autoListsOn = on) }
         append(if (on) "Automatic list updates turned on: checking HaGeZi's lists now." else "Automatic list updates turned off.")
     }
 
     fun routingStatus() {
-        val r = RouterVpnService.router
+        val r = RoutingState.router
         if (r == null) {
             append("Routing is off.")
             return
@@ -823,7 +819,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
 
     /** Exit-IP check: brings every stored config up on its own and fetches its exit IP. */
     fun checkExitIps() {
-        if (RouterVpnService.router != null) {
+        if (RoutingState.router != null) {
             append("Stop routing first (the same keys can't run twice).")
             return
         }
@@ -884,7 +880,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         // While routing runs, on its own thread: the check can take a while
         // and the worker must stay free (Stop routing, for one). With routing
         // off it uses the prober, which only the worker touches.
-        val run: (Runnable) -> Unit = if (RouterVpnService.router != null) {
+        val run: (Runnable) -> Unit = if (RoutingState.router != null) {
             { r -> Thread(r, "location-check").start() }
         } else {
             worker::execute
@@ -893,7 +889,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
             val key = LocationCheck.proxycheckKey(context)
             var rows = emptyList<LocationCheck.Row>()
             try {
-                val router = RouterVpnService.router
+                val router = RoutingState.router
                 val json = if (router != null) {
                     router.checkLocations(key)
                 } else {
@@ -1170,7 +1166,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         dismissNotice()
         val state = _state.value
         if (state.speedTesting) return
-        if (RouterVpnService.router != null) {
+        if (RoutingState.router != null) {
             notice(context.getString(R.string.notice_speed_routing_on))
             return
         }
