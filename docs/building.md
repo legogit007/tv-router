@@ -37,7 +37,9 @@ cd golib && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
 Fuzz the parsers that read untrusted input (configs, DNS and the phone upload)
-before a release:
+before a release. All twelve fuzz targets also run for 5 minutes each every
+week in the [Fuzz workflow](../.github/workflows/fuzz.yml), which can be
+started by hand from the Actions tab:
 
 ```bash
 cd golib && go test -run=NONE -fuzz=FuzzParseAndRewrite -fuzztime=180s ./tvroute && go test -run=NONE -fuzz=FuzzDirectExit -fuzztime=180s ./tvroute && go test -run=NONE -fuzz='^FuzzParse$' -fuzztime=180s ./internal/wgconf && go test -run=NONE -fuzz=FuzzReadForm -fuzztime=180s ./phonesend
