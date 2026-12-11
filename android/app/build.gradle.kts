@@ -1,7 +1,7 @@
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("androidx.baselineprofile")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 android {
@@ -75,19 +75,29 @@ android {
     // Screenshot tests of the screen's previews (src/screenshotTest), rendered
     // on the JVM with Android's layout renderer, no TV or emulator needed.
     // Setup per developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites
-    // (AGP 9.5.0-alpha03 or later; experimental). Engine 0.0.1-alpha17: newest on
-    // Google Maven (2026-10-30). Record: ./gradlew updateDebugScreenshotTestDefaultTestSuite;
+    // (AGP 9.5.0-alpha03 or later; experimental). The engine and its validation
+    // API share one catalog version. Record: ./gradlew updateDebugScreenshotTestDefaultTestSuite;
     // check: ./gradlew testDebugScreenshotTestDefaultTestSuite (docs/building.md).
     testOptions {
         screenshotTests.create("screenshotTest") {
-            engineVersion = "0.0.1-alpha17"
+            engineVersion = libs.versions.screenshot.get()
             targetVariants.add("debug")
             dependencies {
-                implementation(project.dependencies.platform("androidx.compose:compose-bom:2026.11.01"))
-                implementation("androidx.compose.ui:ui-tooling")
-                implementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha17")
+                implementation(project.dependencies.platform(libs.androidx.compose.bom))
+                implementation(libs.androidx.compose.ui.tooling)
+                implementation(libs.screenshot.validation.api)
             }
         }
+    }
+
+    // Lint fails the build on any warning, runs the checks that are off by
+    // default, and also looks at the libraries and test sources. lint.xml
+    // lists each check turned down, with the reason.
+    lint {
+        warningsAsErrors = true
+        checkDependencies = true
+        checkAllWarnings = true
+        checkTestSources = true
     }
 
     compileOptions {
@@ -101,41 +111,35 @@ dependencies {
     // Built from ../../golib with `gomobile bind` (see docs/building.md).
     implementation(files("libs/golib.aar"))
 
-    // Compose for TV. Versions checked 2026-11-20: Compose BOM 2026.11.01 (bom-mapping page) and
-    // activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
-    // tv-material 1.1.0 stable (androidx releases page, 2026-05-06).
+    // Compose for TV. Versions of everything below are in ../gradle/libs.versions.toml.
     // Mobile androidx.compose.material3 is deliberately NOT added: the
     // Compose for TV guide warns against mixing it with tv-material.
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
-    implementation(composeBom)
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.activity.compose)
     // The screen's state holder (RouterViewModel) and lifecycle-aware state
     // collection (collectAsStateWithLifecycle), as the architecture
     // recommendations ask (developer.android.com/topic/architecture/recommendations).
-    // 2.11.1: newest stable on Google Maven (2026-12-11).
-    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
-    implementation("androidx.tv:tv-material:1.1.0")
-    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.tv.material)
+    implementation(libs.androidx.compose.ui.tooling.preview)
 
     // androidx.core is used directly (SharedPreferences.edit, Drawable.toBitmap,
     // String.toUri), so it is declared rather than taken from whatever the
-    // libraries above pull in. 1.19.1 (Google Maven).
-    implementation("androidx.core:core-ktx:1.19.1")
+    // libraries above pull in.
+    implementation(libs.androidx.core.ktx)
 
-    // QR code for "Send from phone" (docs/send-from-phone.md). zxing core 3.5.4:
-    // latest on Maven Central (2026-11-16), Apache-2.0, no runtime
-    // dependencies, no OSV advisories.
-    implementation("com.google.zxing:core:3.5.4")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    // QR code for "Send from phone" (docs/send-from-phone.md).
+    implementation(libs.zxing.core)
+    debugImplementation(libs.androidx.compose.ui.tooling)
 
     // Installs the app's Baseline Profile on devices whose app store doesn't
     // (sideloaded installs, like this app's). Already pulled in by Compose;
     // declared because Macrobenchmark needs 1.3 or later (Macrobenchmark
-    // overview). 1.4.1: newest stable on Google Maven.
-    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // overview).
+    implementation(libs.androidx.profileinstaller)
 
     // The Baseline Profile is generated by ../baselineprofile on the TV
     // (developer.android.com/topic/performance/baselineprofiles/create-baselineprofile)
@@ -143,21 +147,17 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 
     // Local JVM unit tests (src/test; developer.android.com/training/testing/local-tests).
-    // JUnit 4.13.2: latest JUnit 4 on Maven Central (2026-11-29), the runner
-    // AGP's local tests use by default. No Android framework is needed: the
-    // tested code is plain Kotlin and java.io.
-    testImplementation("junit:junit:4.13.2")
+    // JUnit 4, the runner AGP's local tests use by default. No Android
+    // framework is needed: the tested code is plain Kotlin and java.io.
+    testImplementation(libs.junit)
 
     // Android Lint runs from its own classpath (androidLintTool), which brings in
     // some of the same advisory-affected libraries as AGP. Same fixed versions
     // and reasons as the buildscript constraints in ../build.gradle.kts. Lint runs
     // only at build time; none of this is packaged in the app.
     constraints {
-        add("androidLintTool", "com.google.guava:guava:33.8.0-jre")
-        add("androidLintTool", "org.apache.commons:commons-lang3:3.22.0")
-        add("androidLintTool", "org.apache.httpcomponents:httpmime:4.5.14")
-        listOf("bcprov", "bcpkix", "bcutil").forEach { module ->
-            add("androidLintTool", "org.bouncycastle:$module-jdk18on:1.87")
-        }
+        listOf(libs.guava, libs.commons.lang3, libs.httpmime)
+            .plus(listOf(libs.bouncycastle.bcprov, libs.bouncycastle.bcpkix, libs.bouncycastle.bcutil))
+            .forEach { add("androidLintTool", it) }
     }
 }

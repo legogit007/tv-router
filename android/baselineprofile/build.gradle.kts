@@ -11,8 +11,8 @@
 //   ./gradlew -Pe2e :baselineprofile:connectedBenchmarkReleaseAndroidTest
 // (docs/building.md, "Baseline Profile").
 plugins {
-    id("com.android.test")
-    id("androidx.baselineprofile")
+    alias(libs.plugins.android.test)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val e2e = providers.gradleProperty("e2e").isPresent
@@ -51,11 +51,9 @@ baselineProfile {
 }
 
 dependencies {
-    // Newest stable releases on Google Maven: benchmark 1.5.0 (2026-09-09),
-    // androidx.test.ext:junit 1.3.0, UI Automator 2.4.1.
-    implementation("androidx.benchmark:benchmark-macro-junit4:1.5.0")
-    implementation("androidx.test.ext:junit:1.3.0")
-    implementation("androidx.test.uiautomator:uiautomator:2.4.1")
+    implementation(libs.androidx.benchmark.macro.junit4)
+    implementation(libs.androidx.test.ext.junit)
+    implementation(libs.androidx.test.uiautomator)
 }
 
 // Without -Pe2e these builds would carry the release app's id, and installing

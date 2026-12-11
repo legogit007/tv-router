@@ -1,0 +1,96 @@
+# Every dependency and plugin version of the Android build, in one place.
+# Gradle reads this file on its own; build scripts use it through `libs`
+# (libs.plugins.*, libs.*, libs.versions.*). Dependabot updates it.
+#
+# Not here: the foojay toolchain resolver in settings.gradle.kts, because a
+# settings file can't use the catalog, and the Gradle wrapper version.
+
+[versions]
+# AGP 9.5.3 (developer.android.com/build/releases/gradle-plugin)
+# (requires Gradle >= 9.6.0, JDK 17, supports up to API 37).
+agp = "9.5.3"
+# AGP 9 bundles KGP 2.2.10; the AGP 9.0 release notes ("Upgrade to a higher KGP
+# version") say to put a newer KGP on the buildscript classpath. This is KGP
+# 2.4.21 (Maven Central). The Compose compiler plugin version must match the
+# Kotlin version (developer.android.com/develop/ui/compose/compiler), so both
+# use this one entry.
+kotlin = "2.4.21"
+# Baseline Profile Gradle plugin and Macrobenchmark are released together:
+# 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
+benchmark = "1.5.0"
+# Compose Preview Screenshot Testing engine and its validation API, released
+# together. 0.0.1-alpha17: newest on Google Maven (2026-10-30).
+screenshot = "0.0.1-alpha17"
+# Versions checked 2026-11-20: Compose BOM 2026.11.01 (bom-mapping page) and
+# activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
+# tv-material 1.1.0 stable (androidx releases page, 2026-05-06).
+compose-bom = "2026.11.01"
+activity-compose = "1.13.0"
+tv-material = "1.1.0"
+# 2.11.1: newest stable on Google Maven (2026-12-11).
+lifecycle = "2.11.1"
+# 1.19.1 (Google Maven).
+core-ktx = "1.19.1"
+# 1.4.1: newest stable on Google Maven.
+profileinstaller = "1.4.1"
+# zxing core 3.5.4: latest on Maven Central (2026-11-16), Apache-2.0, no
+# runtime dependencies, no OSV advisories.
+zxing = "3.5.4"
+# JUnit 4.13.2: latest JUnit 4 on Maven Central (2026-11-29), the runner AGP's
+# local tests use by default.
+junit = "4.13.2"
+# Newest stable releases on Google Maven: androidx.test.ext:junit 1.3.0,
+# UI Automator 2.4.1.
+androidx-test-ext-junit = "1.3.0"
+uiautomator = "2.4.1"
+
+# Build-time libraries that AGP and Android Lint bring in with published
+# advisories. The constraints in ../build.gradle.kts and app/build.gradle.kts
+# raise them to these fixed releases; the reasons are given there.
+guava = "33.8.0-jre"
+commons-lang3 = "3.22.0"
+httpmime = "4.5.14"
+jose4j = "0.9.7"
+# Bouncy Castle modules must share one version.
+bouncycastle = "1.87"
+jdom2 = "2.0.6.1"
+
+[libraries]
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+# Versions from the Compose BOM.
+androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+androidx-lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-tv-material = { module = "androidx.tv:tv-material", version.ref = "tv-material" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+junit = { module = "junit:junit", version.ref = "junit" }
+
+androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-test-ext-junit" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+
+screenshot-validation-api = { module = "com.android.tools.screenshot:screenshot-validation-api", version.ref = "screenshot" }
+
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons-lang3" }
+httpmime = { module = "org.apache.httpcomponents:httpmime", version.ref = "httpmime" }
+jose4j = { module = "org.bitbucket.b_c:jose4j", version.ref = "jose4j" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bouncycastle" }
+jdom2 = { module = "org.jdom:jdom2", version.ref = "jdom2" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-test = { id = "com.android.test", version.ref = "agp" }
+androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
