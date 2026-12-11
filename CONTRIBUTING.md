@@ -19,8 +19,13 @@ short and favours small, well-tested changes.
 2. Branch from `main`, one change per branch (`fix/dns-timeout`, `feat/spare-order`).
 3. Keep the existing style: comments say *why*, and cite the Android or Go
    documentation they rely on.
-4. Run the checks below and say in the PR what you tested, and on which device.
-5. Don't add libraries, trackers, analytics or network calls without discussing
+4. **Add tests with new behaviour.** New functionality comes with automated
+   tests that would fail without it, and so do bug fixes wherever practical: Go tests in `golib/`
+   (`*_test.go`, plus a fuzz target for anything that parses untrusted input)
+   or JVM unit tests in `android/app/src/test/`. If something can only be
+   checked on a TV, say so in the PR and describe the manual check.
+5. Run the checks below and say in the PR what you tested, and on which device.
+6. Don't add libraries, trackers, analytics or network calls without discussing
    them first. TV Router makes no network calls of its own except those the
    user turns on (see [PRIVACY.md](PRIVACY.md)).
 
