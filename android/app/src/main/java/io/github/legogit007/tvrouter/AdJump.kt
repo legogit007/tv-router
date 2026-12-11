@@ -12,7 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -50,8 +50,8 @@ object AdJump {
     const val YOUTUBE_FIRE_TV = "com.amazon.firetv.youtube"
     val SUPPORTED = setOf(YOUTUBE, YOUTUBE_FIRE_TV)
 
-    private const val PREFS = "adjump"
-    private const val KEY_ON = "on"
+    internal const val FILE = "adjump"
+    internal val KEY_ON = booleanPreferencesKey("on")
     internal const val AD_MIN_MS = 4_000L
     internal const val AD_MAX_MS = 61_000L
 
@@ -62,11 +62,9 @@ object AdJump {
     val jumped = AtomicLong()
     val undone = AtomicLong()
 
-    fun enabled(ctx: Context): Boolean = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, true)
+    fun enabled(ctx: Context): Boolean = Settings.file(ctx, FILE)[KEY_ON] ?: true
 
-    fun setEnabled(ctx: Context, on: Boolean) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_ON, on) }
-    }
+    fun setEnabled(ctx: Context, on: Boolean) = Settings.file(ctx, FILE).edit { it[KEY_ON] = on }
 
     /** NotificationManager.isNotificationListenerAccessGranted (API 27). */
     fun hasAccess(ctx: Context): Boolean = ctx.getSystemService(NotificationManager::class.java)

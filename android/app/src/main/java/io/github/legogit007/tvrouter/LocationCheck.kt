@@ -1,7 +1,8 @@
 package io.github.legogit007.tvrouter
 
 import android.content.Context
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,27 +16,33 @@ import org.json.JSONObject
  * known as a VPN or hosting address). Results are shown, never stored.
  */
 object LocationCheck {
-    private const val PREFS = "location_check"
-    private const val KEY_ON = "on"
-    private const val KEY_PROXYCHECK = "proxycheck_key"
+    internal const val FILE = "location_check"
+    internal val KEY_ON = booleanPreferencesKey("on")
+    internal val KEY_PROXYCHECK = stringPreferencesKey("proxycheck_key")
 
-    fun enabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ON, false)
+    fun enabled(ctx: Context): Boolean = settings(ctx)[KEY_ON] ?: false
 
-    fun setEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean(KEY_ON, on) }
+    fun setEnabled(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_ON] = on }
 
     /** Your own proxycheck.io API key (optional; raises its daily limit). */
-    fun proxycheckKey(ctx: Context): String = prefs(ctx).getString(KEY_PROXYCHECK, "").orEmpty()
+    fun proxycheckKey(ctx: Context): String = settings(ctx)[KEY_PROXYCHECK].orEmpty()
 
     /** Saves [key] ("" removes it). Throws if it isn't a proxycheck.io key. */
     fun setProxycheckKey(ctx: Context, key: String) {
         val k = key.trim()
         require(KEY.matches(k)) { "A proxycheck.io key has letters, digits and hyphens only." }
-        prefs(ctx).edit { if (k.isEmpty()) remove(KEY_PROXYCHECK) else putString(KEY_PROXYCHECK, k) }
+        settings(ctx).edit {
+            if (k.isEmpty()) {
+                it.remove(KEY_PROXYCHECK)
+            } else {
+                it[KEY_PROXYCHECK] = k
+            }
+        }
     }
 
     private val KEY = Regex("[A-Za-z0-9-]{0,64}")
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun settings(ctx: Context) = Settings.file(ctx, FILE)
 
     /** One service's answer, ready to show. */
     data class Seen(

@@ -9,7 +9,8 @@ import android.content.pm.PackageManager
 import android.content.pm.SigningInfo
 import android.os.Build
 import android.os.storage.StorageManager
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -90,10 +91,10 @@ object Updater {
     private const val MAX_APK_BYTES = 256L shl 20
     private const val MAX_REDIRECTS = 5
 
-    private const val PREFS = "updates"
-    private const val KEY_DAILY = "daily"
-    private const val KEY_OK = "checkedOk"
-    private const val KEY_TRY = "checkedTry"
+    internal const val FILE = "updates"
+    internal val KEY_DAILY = booleanPreferencesKey("daily")
+    internal val KEY_OK = longPreferencesKey("checkedOk")
+    internal val KEY_TRY = longPreferencesKey("checkedTry")
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val RETRY_MS = 60 * 60 * 1000L
 
@@ -143,14 +144,14 @@ object Updater {
     /** Android's confirmation was started for [session]. */
     @Volatile private var confirmShown = false
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun settings(ctx: Context) = Settings.file(ctx, FILE)
 
-    fun dailyEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_DAILY, false)
+    fun dailyEnabled(ctx: Context) = settings(ctx)[KEY_DAILY] ?: false
 
-    fun setDaily(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean(KEY_DAILY, on) }
+    fun setDaily(ctx: Context, on: Boolean) = settings(ctx).edit { it[KEY_DAILY] = on }
 
     /** When the last check reached GitHub and read the release (0 = never). */
-    fun lastChecked(ctx: Context) = prefs(ctx).getLong(KEY_OK, 0L)
+    fun lastChecked(ctx: Context) = settings(ctx)[KEY_OK] ?: 0L
 
     /**
      * This is an official release build: the official package, signed with
@@ -192,9 +193,9 @@ object Updater {
      * Returns true when a check started; [done] then runs when it ends.
      */
     fun checkIfDue(ctx: Context, done: (() -> Unit)? = null): Boolean {
-        val p = prefs(ctx)
+        val s = settings(ctx)
         val now = System.currentTimeMillis()
-        if (!dailyEnabled(ctx) || now - p.getLong(KEY_OK, 0L) < DAY_MS || now - p.getLong(KEY_TRY, 0L) < RETRY_MS) return false
+        if (!dailyEnabled(ctx) || now - (s[KEY_OK] ?: 0L) < DAY_MS || now - (s[KEY_TRY] ?: 0L) < RETRY_MS) return false
         return checkNow(ctx, done)
     }
 
@@ -209,9 +210,9 @@ object Updater {
         set(status.copy(phase = Phase.CHECKING, error = null, upToDate = false, installFailed = false))
         Thread({
             try {
-                prefs(app).edit { putLong(KEY_TRY, System.currentTimeMillis()) }
+                settings(app).edit { it[KEY_TRY] = System.currentTimeMillis() }
                 val newer = latest()
-                prefs(app).edit { putLong(KEY_OK, System.currentTimeMillis()) }
+                settings(app).edit { it[KEY_OK] = System.currentTimeMillis() }
                 if (newer == null) {
                     RoutingState.log("Update check: TV Router ${BuildConfig.VERSION_NAME} is the latest release.")
                 } else {
