@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#163A6B</color>
+    <color name="launcher_background">#0E3B43</color>
     <!-- Window background shown before Compose draws: the theme background (Theme.kt), so no flash or colour jump. -->
     <color name="window_background">#121317</color>
 </resources>

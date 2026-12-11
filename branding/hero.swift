@@ -1,14 +1,13 @@
 // Renders the README hero and GitHub social preview (1280x640 units at scale k).
-// Same palette and logo as render.swift.
+// Same palette and logo as logo.swift (the logo comes from LogoGeometry.swift).
 // A TV lists four apps; each app's route leaves the screen to where it goes:
-// a country (green ring), your normal connection (blue ring, two routes merge),
+// a country (amber ring), your normal connection (pale ring, two routes merge),
 // and a tracker branch that is stopped (red shield). No third-party names or logos.
 //
-//   swiftc -O hero.swift -o hero && ./hero <out-dir>
+//   swiftc -O -parse-as-library branding/LogoGeometry.swift branding/hero.swift -o /tmp/tvr-hero
+//   /tmp/tvr-hero branding
 //
 // The Roboto font file can be set with ROBOTO_TTF (default: Android Studio's copy).
-//
-//   swift branding/hero.swift branding
 import Foundation
 import CoreGraphics
 import CoreText
@@ -19,19 +18,18 @@ func hex(_ s: String, _ a: CGFloat = 1) -> CGColor {
     let v = UInt32(s.dropFirst(), radix: 16)!
     return CGColor(srgbRed: CGFloat((v>>16)&255)/255, green: CGFloat((v>>8)&255)/255, blue: CGFloat(v&255)/255, alpha: a)
 }
-let BG = hex("#163A6B")
-let BG_TOP = hex("#0F2D55")
-let BG_BOTTOM = hex("#1B4A86")
-let PANEL = hex("#0B2140")
-let SCREEN_TOP = hex("#10294D")
-let SCREEN_BOTTOM = hex("#163763")
-let ROW = hex("#1C426F")
-let ROW_FOCUS = hex("#2C5C96")
-let ROUTE = hex("#A8C7FA")
-let GREEN = hex("#8EE3A6")
+let BG_TOP = hex("#0A2F36")
+let BG_BOTTOM = hex("#135561")
+let PANEL = hex("#082429")
+let SCREEN_TOP = hex("#0D343B")
+let SCREEN_BOTTOM = hex("#134650")
+let ROW = hex("#1A4F57")
+let ROW_FOCUS = hex("#2A6B72")
+let ROUTE = hex("#CDE7E1")
+let AMBER = hex(Logo.pinHex)
 let BLOCK = hex("#F2B8B5")
-let TEXT = hex("#E3ECFF")
-let MUTED = hex("#A8C7FA", 0.8)
+let TEXT = hex(Logo.textHex)
+let MUTED = hex("#CDE7E1", 0.8)
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func font(_ size: CGFloat, _ weight: CGFloat) -> CTFont {
@@ -68,16 +66,10 @@ func glow(_ c: CGContext, at p: CGPoint, radius: CGFloat, _ color: CGColor) {
     c.drawRadialGradient(g, startCenter: p, startRadius: 0, endCenter: p, endRadius: radius, options: [])
 }
 
-// The logo, from the 108-unit adaptive-icon canvas (same geometry as render.swift).
-func mark(_ c: CGContext, x: CGFloat, y: CGFloat, s: CGFloat, bg: CGColor) {
-    c.saveGState(); c.translateBy(x: x - 33*s, y: y - 40*s); c.scaleBy(x: s, y: s)
-    fill(c, rrect(CGRect(x: 33, y: 40, width: 42, height: 28), 7), ROUTE)
-    c.setStrokeColor(bg); c.setFillColor(bg); c.setLineWidth(4.5); c.setLineJoin(.round)
-    c.setLineCap(.butt); c.move(to: CGPoint(x: 54, y: 70)); c.addLine(to: CGPoint(x: 54, y: 58)); c.strokePath()
-    c.setLineCap(.round); c.move(to: CGPoint(x: 45, y: 49)); c.addLine(to: CGPoint(x: 54, y: 58)); c.addLine(to: CGPoint(x: 63, y: 49)); c.strokePath()
-    c.fillEllipse(in: CGRect(x: 63-5.5, y: 49-5.5, width: 11, height: 11))
-    c.setFillColor(GREEN); c.fillEllipse(in: CGRect(x: 63-3.25, y: 49-3.25, width: 6.5, height: 6.5))
-    c.restoreGState()
+// The logo (LogoGeometry.swift), with its visible ink's top-left corner at (x, y), h units tall.
+func mark(_ c: CGContext, x: CGFloat, y: CGFloat, h: CGFloat) {
+    let ink = Logo.inkBounds, s = h / ink.height
+    Logo.draw(c, CGAffineTransform(translationX: x - ink.minX * s, y: y - ink.minY * s).scaledBy(x: s, y: s))
 }
 
 // A route: a smooth S-curve from a to b, drawn with a soft glow under a crisp stroke.
@@ -107,7 +99,7 @@ enum Kind { case country(String), home, blocked }
 func badge(_ c: CGContext, _ center: CGPoint, _ kind: Kind, label: String) {
     let r: CGFloat = 32
     let ring: CGColor
-    switch kind { case .country: ring = GREEN; case .home: ring = ROUTE; case .blocked: ring = BLOCK }
+    switch kind { case .country: ring = AMBER; case .home: ring = ROUTE; case .blocked: ring = BLOCK }
     c.saveGState(); glow(c, at: center, radius: 70, ring.copy(alpha: 0.28)!); c.restoreGState()
     let disc = CGRect(x: center.x - r, y: center.y - r, width: 2*r, height: 2*r)
     c.setFillColor(PANEL); c.fillEllipse(in: disc)
@@ -137,7 +129,7 @@ func badge(_ c: CGContext, _ center: CGPoint, _ kind: Kind, label: String) {
         c.move(to: CGPoint(x: x - 5.5, y: y - 4.5)); c.addLine(to: CGPoint(x: x + 5.5, y: y + 6.5))
         c.move(to: CGPoint(x: x + 5.5, y: y - 4.5)); c.addLine(to: CGPoint(x: x - 5.5, y: y + 6.5)); c.strokePath()
     }
-    text(c, label, font(17, 500), hex("#E3ECFF", 0.86), x: center.x, baseline: center.y + r + 27, centered: true)
+    text(c, label, font(17, 500), hex("#F2FAF7", 0.86), x: center.x, baseline: center.y + r + 27, centered: true)
 }
 
 func chipWidth(_ s: String) -> CGFloat { width(s, font(17, 500)) + 46 }
@@ -145,7 +137,7 @@ func chip(_ c: CGContext, x: CGFloat, y: CGFloat, _ s: String, dot: CGColor, w f
     let f = font(17, 500), w = fixed ?? chipWidth(s)
     let r = CGRect(x: x, y: y, width: w, height: 36)
     fill(c, rrect(r, 18), hex("#FFFFFF", 0.06))
-    c.addPath(rrect(r.insetBy(dx: 0.75, dy: 0.75), 17.25)); c.setStrokeColor(hex("#A8C7FA", 0.28)); c.setLineWidth(1.5); c.strokePath()
+    c.addPath(rrect(r.insetBy(dx: 0.75, dy: 0.75), 17.25)); c.setStrokeColor(hex("#CDE7E1", 0.28)); c.setLineWidth(1.5); c.strokePath()
     c.setFillColor(dot); c.fillEllipse(in: CGRect(x: x + 15, y: y + 13, width: 10, height: 10))
     text(c, s, f, TEXT, x: x + 33, baseline: y + 24)
     return w
@@ -154,7 +146,7 @@ func chip(_ c: CGContext, x: CGFloat, y: CGFloat, _ s: String, dot: CGColor, w f
 // One app's icon: a coloured tile with a simple white glyph.
 func appIcon(_ c: CGContext, _ r: CGRect, _ color: CGColor, glyph: Int) {
     fill(c, rrect(r, 9), color)
-    let g = hex("#0B2140", 0.78), cx = r.midX, cy = r.midY
+    let g = hex("#082429", 0.78), cx = r.midX, cy = r.midY
     switch glyph {
     case 0: // play
         let p = CGMutablePath(); p.move(to: CGPoint(x: cx - 5, y: cy - 8)); p.addLine(to: CGPoint(x: cx + 8, y: cy)); p.addLine(to: CGPoint(x: cx - 5, y: cy + 8)); p.closeSubpath()
@@ -183,28 +175,28 @@ func hero(_ k: CGFloat, _ path: String) {
 
     // Background: a diagonal blue gradient, a faint dot grid and two soft lights.
     gradientFill(c, CGPath(rect: all, transform: nil), BG_TOP, BG_BOTTOM, from: .zero, to: CGPoint(x: 1280, y: 640))
-    c.setFillColor(hex("#A8C7FA", 0.07))
+    c.setFillColor(hex("#CDE7E1", 0.07))
     for gx in stride(from: CGFloat(16), to: 1280, by: 28) { for gy in stride(from: CGFloat(16), to: 640, by: 28) {
         c.fillEllipse(in: CGRect(x: gx - 1.2, y: gy - 1.2, width: 2.4, height: 2.4))
     } }
-    glow(c, at: CGPoint(x: 860, y: 290), radius: 430, hex("#A8C7FA", 0.16))
-    glow(c, at: CGPoint(x: 120, y: 640), radius: 380, hex("#8EE3A6", 0.08))
+    glow(c, at: CGPoint(x: 860, y: 290), radius: 430, hex("#CDE7E1", 0.16))
+    glow(c, at: CGPoint(x: 120, y: 640), radius: 380, hex("#FFC24B", 0.08))
 
     // Left: eyebrow, logo and name, tagline, description, feature chips.
     let eb = font(15, 600), ebText = "OPEN SOURCE  ·  ANDROID TV"
     let ebW = width(ebText, eb, tracking: 1.6) + 28
-    fill(c, rrect(CGRect(x: 84, y: 112, width: ebW, height: 30), 15), hex("#8EE3A6", 0.14))
-    text(c, ebText, eb, GREEN, x: 98, baseline: 132, tracking: 1.6)
+    fill(c, rrect(CGRect(x: 84, y: 112, width: ebW, height: 30), 15), hex("#FFC24B", 0.14))
+    text(c, ebText, eb, AMBER, x: 98, baseline: 132, tracking: 1.6)
 
-    mark(c, x: 86, y: 176, s: 2.35, bg: BG_TOP)
+    mark(c, x: 86, y: 170, h: 79)
     text(c, "TV Router", font(80, 700), TEXT, x: 200, baseline: 238, tracking: -1.5)
     text(c, "One TV, each app on its own route.", font(30, 500), TEXT, x: 86, baseline: 318)
     text(c, "Give each app on your Android TV its own", font(21, 400), MUTED, x: 86, baseline: 366)
     text(c, "WireGuard connection, and block the trackers.", font(21, 400), MUTED, x: 86, baseline: 396)
 
     // Four chips in a tidy two-by-two grid: equal columns, equal gaps.
-    let chips: [(String, CGColor)] = [("A country per app", GREEN), ("No leaks", ROUTE),
-                                      ("Tracker blocking", BLOCK), ("Free, no account", hex("#F6D28B"))]
+    let chips: [(String, CGColor)] = [("A country per app", AMBER), ("No leaks", ROUTE),
+                                      ("Tracker blocking", BLOCK), ("Free, no account", hex("#C9B6F2"))]
     let col0 = max(chipWidth(chips[0].0), chipWidth(chips[2].0)), col1 = max(chipWidth(chips[1].0), chipWidth(chips[3].0))
     for (i, ch) in chips.enumerated() {
         let colX: CGFloat = i % 2 == 0 ? 86 : 86 + col0 + 10
@@ -214,25 +206,25 @@ func hero(_ k: CGFloat, _ path: String) {
     // Right: the TV, with a soft shadow and a stand.
     let tv = CGRect(x: 600, y: 118, width: 420, height: 300)
     c.saveGState()
-    c.setShadow(offset: CGSize(width: 0, height: 22), blur: 40, color: hex("#050F1F", 0.55))
+    c.setShadow(offset: CGSize(width: 0, height: 22), blur: 40, color: hex("#03161A", 0.55))
     fill(c, rrect(tv, 22), PANEL)
     c.restoreGState()
-    c.addPath(rrect(tv.insetBy(dx: 0.75, dy: 0.75), 21.25)); c.setStrokeColor(hex("#A8C7FA", 0.18)); c.setLineWidth(1.5); c.strokePath()
+    c.addPath(rrect(tv.insetBy(dx: 0.75, dy: 0.75), 21.25)); c.setStrokeColor(hex("#CDE7E1", 0.18)); c.setLineWidth(1.5); c.strokePath()
     // stand
     let neck = CGMutablePath()
     neck.move(to: CGPoint(x: 790, y: tv.maxY)); neck.addLine(to: CGPoint(x: 830, y: tv.maxY))
     neck.addLine(to: CGPoint(x: 842, y: tv.maxY + 34)); neck.addLine(to: CGPoint(x: 778, y: tv.maxY + 34)); neck.closeSubpath()
-    fill(c, neck, hex("#0B2140"))
-    fill(c, rrect(CGRect(x: 724, y: tv.maxY + 32, width: 172, height: 10), 5), hex("#0B2140"))
+    fill(c, neck, hex("#082429"))
+    fill(c, rrect(CGRect(x: 724, y: tv.maxY + 32, width: 172, height: 10), 5), hex("#082429"))
 
     let screen = tv.insetBy(dx: 14, dy: 14)
     gradientFill(c, rrect(screen, 12), SCREEN_TOP, SCREEN_BOTTOM, from: CGPoint(x: 0, y: screen.minY), to: CGPoint(x: 0, y: screen.maxY))
     // screen header: "Your apps" and the routing status pill
     text(c, "Your apps", font(15, 600), MUTED, x: screen.minX + 18, baseline: screen.minY + 28)
     let pill = CGRect(x: screen.maxX - 128, y: screen.minY + 11, width: 112, height: 24)
-    fill(c, rrect(pill, 12), hex("#8EE3A6", 0.18))
-    c.setFillColor(GREEN); c.fillEllipse(in: CGRect(x: pill.minX + 11, y: pill.midY - 4, width: 8, height: 8))
-    text(c, "Routing on", font(13, 600), GREEN, x: pill.minX + 26, baseline: pill.midY + 4.5)
+    fill(c, rrect(pill, 12), hex("#FFC24B", 0.18))
+    c.setFillColor(AMBER); c.fillEllipse(in: CGRect(x: pill.minX + 11, y: pill.midY - 4, width: 8, height: 8))
+    text(c, "Routing on", font(13, 600), AMBER, x: pill.minX + 26, baseline: pill.midY + 4.5)
 
     let rows: [(String, String, CGColor, Int)] = [
         ("Video app", "United Kingdom", hex("#C9B6F2"), 0),
@@ -246,9 +238,9 @@ func hero(_ k: CGFloat, _ path: String) {
         var box = CGRect(x: screen.minX + 14, y: top + CGFloat(i)*(rowH + gap), width: screen.width - 28, height: rowH)
         if i == 0 {   // the focused row, as on Android TV: lighter, slightly larger, outlined
             box = box.insetBy(dx: -4, dy: -2)
-            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 6), blur: 14, color: hex("#050F1F", 0.5))
+            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 6), blur: 14, color: hex("#03161A", 0.5))
             fill(c, rrect(box, 12), ROW_FOCUS); c.restoreGState()
-            c.addPath(rrect(box.insetBy(dx: 1, dy: 1), 11)); c.setStrokeColor(hex("#E3ECFF", 0.85)); c.setLineWidth(2); c.strokePath()
+            c.addPath(rrect(box.insetBy(dx: 1, dy: 1), 11)); c.setStrokeColor(hex("#F2FAF7", 0.85)); c.setLineWidth(2); c.strokePath()
         } else {
             fill(c, rrect(box, 12), ROW)
         }
@@ -275,7 +267,7 @@ func hero(_ k: CGFloat, _ path: String) {
     let join = onCurve(ports[2], homeEnd, t: 0.8)
     route(c, [ports[3], join])
     for (i, p) in ports.enumerated() {   // where each route leaves its row
-        c.setFillColor(i < 2 ? GREEN : ROUTE)
+        c.setFillColor(i < 2 ? AMBER : ROUTE)
         c.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
     }
     for p in [split] {                    // the junction where the tracker is split off
@@ -295,6 +287,10 @@ func hero(_ k: CGFloat, _ path: String) {
     CGImageDestinationAddImage(d, img, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary); CGImageDestinationFinalize(d)
 }
 
-let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
-hero(2, "\(out)/readme-hero.jpg")      // README (sharp on high-density screens)
-hero(1, "\(out)/social-preview.jpg")   // GitHub Settings › Social preview (1280x640, under 1 MB)
+@main enum Main {
+    static func main() {
+        let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
+        hero(2, "\(out)/readme-hero.jpg")      // README (sharp on high-density screens)
+        hero(1, "\(out)/social-preview.jpg")   // GitHub Settings › Social preview (1280x640, under 1 MB)
+    }
+}

@@ -17,9 +17,10 @@ names, trademarks, or service marks". It limits nothing else the licence gives y
 
 - The name **TV Router**, and names that could be confused with it (for example
   "TVRouter", "TV-Router Pro", or "TV Router" in another language).
-- The TV Router logo: the rounded TV screen with a split route and a green node,
-  in any colour, size or file format, including `branding/`, the launcher icon
-  (`ic_launcher_foreground.xml`) and the TV banner.
+- The TV Router logo: the TV showing a world map with location pins and a
+  shield badge holding a crossed-out eye, in any colour, size or file format,
+  including `branding/`, the launcher icon (`ic_launcher_foreground.xml`,
+  `ic_launcher_monochrome.xml`) and the TV banner.
 
 ## No permission needed
 
