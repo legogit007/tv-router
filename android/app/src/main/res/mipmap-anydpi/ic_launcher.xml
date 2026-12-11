@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Adaptive launcher icon (TV app icon guidelines: adaptive recommended, no
-     roundIcon). TV has no themed icons, so a monochrome layer isn't required;
-     it is included because Lint notes newer Android tints icons without one
-     (only its alpha is used; the route is a real hole, so the shape survives). -->
+     roundIcon). Android TV has no themed icons, so the monochrome layer isn't
+     required there; it is included for phones and tablets that theme icons
+     (only its alpha is used). Layers come from branding/logo.swift. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
-    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>
