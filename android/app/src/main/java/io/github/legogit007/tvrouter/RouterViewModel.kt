@@ -477,7 +477,7 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         )
     }
 
-    // ---- Screen actions (ui/RouterScreen.kt UiActions); main thread. ----
+    // ---- Screen actions (ui/UiState.kt UiActions); main thread. ----
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
