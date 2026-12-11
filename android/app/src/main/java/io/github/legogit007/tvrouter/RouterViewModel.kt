@@ -272,7 +272,8 @@ class RouterViewModel(private val context: Application) : ViewModel() {
                         permissions = permissions, vpnAllowed = vpnAllowed,
                         privacy = privacy,
                         allowed = allowed,
-                        spares = spares,
+                        // The demo puts its first country on spare 1, so it needs one to show.
+                        spares = if (demoStats && countries.isEmpty()) DEMO_COUNTRIES.take(1).associateWith { 1 } else spares,
                         // "Check daily" as the screen has it: a toggle made while this
                         // refresh ran is newer than what it read.
                         update = updateUi(updateBase.copy(daily = s.update.daily.takeIf { dailyTouched } ?: updateBase.daily))
@@ -435,7 +436,8 @@ class RouterViewModel(private val context: Application) : ViewModel() {
         _stats.value = LiveStats(
             tunnels = state.countries.associateWith { (n * 2) % 120 },
             notResponding = if (n % 6 < 3) state.countries.take(1) else emptyList(),
-            onSpare = if (n % 6 >= 3) state.countries.take(1).associateWith { 2 } else emptyMap(),
+            // Only a country that has a spare can run on one (config 2 = spare 1).
+            onSpare = if (n % 6 >= 3) state.countries.take(1).filter { (state.spares[it] ?: 0) > 0 }.associateWith { 2 } else emptyMap(),
             appSpeeds = pkgs.withIndex().associate { (i, p) -> p to speed(i + 1) },
             countrySpeeds = state.countries.withIndex().associate { (i, c) -> c to speed(i + 1) },
             blockedByPkg = pkgs.associateWith { n },
