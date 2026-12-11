@@ -84,16 +84,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
       - name: Build golib.aar (gomobile)
-        working-directory: golib
-        # Same flags as docs/building.md. `go install tool` installs gomobile
-        # and gobind at the golang.org/x/mobile version pinned in go.mod.
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          go install tool
-          gomobile init
-          mkdir -p ../android/app/libs
-          gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \
-            -o ../android/app/libs/golib.aar ./wgprobe ./tvroute ./phonesend
+        # The same script as docs/building.md and release builds, so this
+        # library is byte-identical to theirs.
+        run: scripts/build-golib.sh
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Unit tests, screenshot tests, lint and release build
         working-directory: android
@@ -101,6 +94,65 @@ jobs:
         # lintDebug as well as lintRelease: unit tests exist only for the debug
         # build, so lintRelease never sees the test sources.
         run: ../scripts/gradle-ci.sh --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintDebug lintRelease assembleRelease
+
+  # F-Droid publishes a developer-signed APK only if its own build of the same
+  # commit is byte-identical to it apart from the signature, and the release
+  # APK signed on the maintainer's Mac must match the one CI builds. Two
+  # builds of this commit in different folders must give the same APK.
+  reproducible:
+    name: Reproducible release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 28.2.13676358
+      APK: android/app/build/outputs/apk/release/app-release-unsigned.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: first
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: second/in/another/folder
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: first/golib/go.mod
+          cache-dependency-path: first/golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build twice
+        run: |
+          for dir in first second/in/another/folder; do
+            (cd "$dir" && scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease)
+          done
+      - name: Compare
+        run: |
+          sha256sum "first/$APK" "second/in/another/folder/$APK"
+          # Each entry's CRC-32, to compare with a build made elsewhere.
+          unzip -v "first/$APK"
+          if ! cmp "first/$APK" "second/in/another/folder/$APK"; then
+            diff <(unzip -v "first/$APK") <(unzip -v "second/in/another/folder/$APK") || true
+            echo "::error::The two release builds differ."
+            exit 1
+          fi
+      # Both APKs, to look at the difference with diffoscope.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unreproducible-apks
+          path: |
+            first/${{ env.APK }}
+            second/in/another/folder/${{ env.APK }}
+          retention-days: 7
 
   kotlin-style:
     name: Kotlin style
