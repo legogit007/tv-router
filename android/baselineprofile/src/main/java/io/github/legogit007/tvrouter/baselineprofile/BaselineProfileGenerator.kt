@@ -54,5 +54,8 @@ internal fun MacrobenchmarkScope.browsePanes() {
     }
 }
 
-/** More than the left list ever has, so every pane is reached. */
+/**
+ * Enough to reach every pane on a fresh test copy, which has no apps yet: the
+ * left list is then its 8 fixed rows. Each app you add adds a row.
+ */
 private const val LEFT_ROWS = 12
