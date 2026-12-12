@@ -7,6 +7,12 @@ how things work.
 
 ## [Unreleased]
 
+### Added
+- Releases also carry the APK unsigned, built and attested by GitHub Actions
+  from the release's commit (SLSA build provenance), its SBOM and the signed
+  attestations. The signed APK is that APK plus the release signature, which
+  anyone can check (docs/building.md, Verify a release).
+
 ### Changed
 - The main screen's state now lives in a ViewModel instead of the screen
   itself, so a speed test, location check or the log carry on if Android

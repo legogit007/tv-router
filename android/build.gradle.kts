@@ -42,4 +42,7 @@ plugins {
     alias(libs.plugins.android.test) apply false
     alias(libs.plugins.androidx.baselineprofile) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    // Declared here so its classpath gets the constraints above (it brings
+    // in an advisory-affected Guava). Applied in app/build.gradle.kts.
+    alias(libs.plugins.cyclonedx) apply false
 }

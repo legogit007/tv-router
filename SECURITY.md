@@ -23,6 +23,12 @@ You'll get a reply within 7 days. Fixes are released as a new version with a
 [security advisory](https://github.com/legogit007/tv-router/security/advisories)
 that credits you, unless you'd rather not be named.
 
+## Verifying a release
+
+Every release's unsigned APK is built and attested by GitHub Actions, and the
+signed APK must be exactly that APK plus the release signature.
+[Verify a release](docs/building.md#verify-a-release) has the commands.
+
 ## In scope
 
 - Keys or config contents leaving the encrypted store, the logs or the TV
@@ -37,6 +43,9 @@ that credits you, unless you'd rather not be named.
 - Signed list updates: anything that gets an unsigned or altered list accepted
 - In-app updates: anything that gets an APK installed that isn't an official
   release signed with the release key, or an older version
+- Release builds: anything that gets an attestation from the Release build
+  workflow for an APK it didn't build from the attested commit, or a release
+  whose signed APK isn't the attested unsigned APK plus the signature
 
 ## Out of scope
 
