@@ -14,7 +14,7 @@ agp = "9.5.3"
 # 2.4.21 (Maven Central). The Compose compiler plugin version must match the
 # Kotlin version (developer.android.com/develop/ui/compose/compiler), so both
 # use this one entry.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # Baseline Profile Gradle plugin and Macrobenchmark are released together:
 # 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
 benchmark = "1.5.0"
@@ -24,7 +24,7 @@ screenshot = "0.0.1-alpha17"
 # Versions checked 2026-11-20: Compose BOM 2026.11.01 (bom-mapping page) and
 # activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
 # tv-material 1.1.0 stable (androidx releases page, 2026-05-06).
-compose-bom = "2026.11.01"
+compose-bom = "2026.12.00"
 activity-compose = "1.13.0"
 tv-material = "1.1.0"
 # 2.11.1: newest stable on Google Maven (2026-12-11).
@@ -65,7 +65,7 @@ jdom2 = "2.0.6.1"
 # on Maven Central (2026-08-24).
 wire = "6.4.7"
 # okio: the version wire-runtime 6.4.7 asks for and the build already resolves.
-okio = "3.17.0"
+okio = "3.18.2"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
