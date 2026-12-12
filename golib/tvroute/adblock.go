@@ -301,8 +301,9 @@ func (a *adblock) isDoHAddr(c *abConfig, ip netip.Addr) bool {
 // loadList reads one or more domain files (paths separated by commas) into
 // one list, plus any bare IP address lines.
 func loadList(paths string) (*filter.List, []netip.Addr, error) {
-	var ls []*filter.List
+	var b filter.ListBuilder
 	var addrs []netip.Addr
+	files := 0
 	for p := range strings.SplitSeq(paths, ",") {
 		if p = strings.TrimSpace(p); p == "" {
 			continue
@@ -311,18 +312,18 @@ func loadList(paths string) (*filter.List, []netip.Addr, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		l, as, _, _, err := filter.ParseListAddrsReader(f)
+		as, _, err := b.Add(f)
 		_ = f.Close() // read-only file, already fully read
 		if err != nil {
 			return nil, nil, err
 		}
-		ls = append(ls, l)
 		addrs = append(addrs, as...)
+		files++
 	}
-	if len(ls) == 0 {
+	if files == 0 {
 		return nil, nil, nil
 	}
-	return filter.Merge(ls...), addrs, nil
+	return b.List(), addrs, nil
 }
 
 // LoadBlocklists reads the block, allow and encrypted-DNS lists (domain
