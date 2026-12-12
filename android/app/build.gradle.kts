@@ -181,3 +181,10 @@ tasks.cyclonedxDirectBom {
     failOnUnresolvedDependencies = true
     xmlOutput.unsetConvention()
 }
+
+// The screenshot test engine and its host runtime run on the build machine
+// only, and bring in guava 33.4.0 through com.android.tools:common. AGP creates
+// these classpaths with the variants, after the dependencies block above runs,
+// so the constraint is added when each one appears.
+configurations.matching { it.name.endsWith("ScreenshotTestEnginesClasspath") || it.name.endsWith("ScreenshotTestHostRuntimeClasspath") }
+    .configureEach { project.dependencies.constraints.add(name, libs.guava) }

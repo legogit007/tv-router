@@ -24,6 +24,12 @@ updates:
     groups:
       android:
         patterns: ["*"]
+    ignore:
+      # wire-runtime is only a constraint that patches what Macrobenchmark was
+      # built against (Wire 6); a major version would replace it under that
+      # library instead. Raise it with androidx.benchmark, not on its own.
+      - dependency-name: "com.squareup.wire:*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /

@@ -54,6 +54,29 @@ dependencies {
     implementation(libs.androidx.benchmark.macro.junit4)
     implementation(libs.androidx.test.ext.junit)
     implementation(libs.androidx.test.uiautomator)
+
+    // Macrobenchmark brings these into this module's test APK, which runs only
+    // on the TV while a profile is generated, never in the app. wire-runtime
+    // 6.4.0 is affected and would otherwise be packaged in that APK. moshi
+    // 1.13.0 asks for okio 2.10.0, which already resolves to 3.17.0; declaring
+    // 3.17.0 up front means Gradle never fetches the 2.10.0 metadata, so the
+    // checksum file doesn't list an affected version that is never used.
+    constraints {
+        implementation(libs.wire.runtime) {
+            because("GHSA-9rm7-3qhh-h2mc fixed in 6.4.5")
+        }
+        implementation(libs.okio) {
+            because("moshi 1.13.0 asks for okio 2.10.0 (GHSA-w33c-445m-f8w7, fixed in 3.4.0)")
+        }
+    }
+
+    // Lint runs for this module too, from its own androidLintTool classpath:
+    // same constraints and reasons as in ../app/build.gradle.kts.
+    constraints {
+        listOf(libs.guava, libs.commons.lang3, libs.httpmime)
+            .plus(listOf(libs.bouncycastle.bcprov, libs.bouncycastle.bcpkix, libs.bouncycastle.bcutil))
+            .forEach { add("androidLintTool", it) }
+    }
 }
 
 // Without -Pe2e these builds would carry the release app's id, and installing
