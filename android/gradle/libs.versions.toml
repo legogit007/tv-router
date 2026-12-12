@@ -13,7 +13,9 @@ agp = "9.5.3"
 # version") say to put a newer KGP on the buildscript classpath. This is KGP
 # 2.4.21 (Maven Central). The Compose compiler plugin version must match the
 # Kotlin version (developer.android.com/develop/ui/compose/compiler), so both
-# use this one entry.
+# use this one entry. Not 2.5.0 yet: CodeQL's Kotlin extractor rejects it
+# ("supports versions below 2.4.30"), so the app's CodeQL analysis would
+# fail until a CodeQL release supports it.
 kotlin = "2.4.21"
 # Baseline Profile Gradle plugin and Macrobenchmark are released together:
 # 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
@@ -21,10 +23,10 @@ benchmark = "1.5.0"
 # Compose Preview Screenshot Testing engine and its validation API, released
 # together. 0.0.1-alpha17: newest on Google Maven (2026-10-30).
 screenshot = "0.0.1-alpha17"
-# Versions checked 2026-11-20: Compose BOM 2026.11.01 (bom-mapping page) and
+# Versions checked 2026-12-12: Compose BOM 2026.12.00 (Google Maven) and
 # activity-compose 1.13.0 (developer.android.com/develop/ui/compose/compiler),
 # tv-material 1.1.0 stable (androidx releases page, 2026-05-06).
-compose-bom = "2026.11.01"
+compose-bom = "2026.12.00"
 activity-compose = "1.13.0"
 tv-material = "1.1.0"
 # 2.11.1: newest stable on Google Maven (2026-12-11).
@@ -45,6 +47,10 @@ junit = "4.13.2"
 # UI Automator 2.4.1.
 androidx-test-ext-junit = "1.3.0"
 uiautomator = "2.4.1"
+# NDK that AGP strips native libraries with; ../../scripts/build-golib.sh and
+# the workflows (NDK_VERSION) build the Go library with the same one.
+# 30.0.16248370: newest in the SDK manager's stable channel.
+ndk = "30.0.16248370"
 # CycloneDX Gradle plugin: writes the release APK's SBOM, which the release
 # workflow attests.
 cyclonedx = "3.6.1"
@@ -61,11 +67,11 @@ jose4j = "0.9.7"
 bouncycastle = "1.87"
 jdom2 = "2.0.6.1"
 # wire-runtime that Macrobenchmark brings into the baselineprofile test APK;
-# the constraint is in ../baselineprofile/build.gradle.kts. 6.4.7: newest 6.x
-# on Maven Central (2026-08-24).
-wire = "6.4.7"
-# okio: the version wire-runtime 6.4.7 asks for and the build already resolves.
-okio = "3.17.0"
+# the constraint is in ../baselineprofile/build.gradle.kts. 7.2.2: newest on
+# Maven Central.
+wire = "7.2.2"
+# okio: the version wire-runtime 7.2.2 asks for.
+okio = "3.18.2"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }

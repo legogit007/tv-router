@@ -10,7 +10,7 @@ both, run the checks CI runs, then sign and install the app on a TV.
 |---|---|
 | Go | exactly the `toolchain` in `golib/go.mod`; `scripts/build-golib.sh` sets `GOTOOLCHAIN` to it, and Go downloads it if needed |
 | JDK | Eclipse Temurin 21 in `JAVA_HOME`. gomobile compiles the library's Java classes with its `javac`, and Gradle runs on Temurin 21 too, as set in `android/gradle/gradle-daemon-jvm.properties` (it downloads it into `~/.gradle/jdks` if it isn't installed) |
-| Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
+| Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;30.0.16248370` |
 | gomobile and gobind | `scripts/build-golib.sh` installs them at the version `golib/go.mod` pins (its `tool` entries). Don't run `gomobile init`: it replaces gobind with the newest release |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
 
@@ -35,7 +35,7 @@ cd golib && go vet ./... && go test -race -count=1 ./... && golangci-lint run
 ```
 
 ```bash
-cd golib && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+cd golib && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 CI also records test coverage (a per-package table in the job summary, and
@@ -468,7 +468,7 @@ What keeps the build reproducible, and must stay that way:
 
 - The Go library is built only with `scripts/build-golib.sh`: the toolchain
   pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
-  build folder, NDK 28.2.13676358 and Temurin 21's `javac`. Some things
+  build folder, NDK 30.0.16248370 and Temurin 21's `javac`. Some things
   differ between the macOS and Linux NDKs, and the script evens them out: it
   leaves out the linker's build ID (`--build-id=none`), which Go otherwise
   asks for only on Linux and which would cover the bytes that differ, leaves

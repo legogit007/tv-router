@@ -21,6 +21,12 @@ android {
         }
     }
 
+    // AGP strips the native libraries from dependencies with this NDK. Without
+    // it AGP uses its own default NDK, and a machine without that one packages
+    // them unstripped, so the APK depends on which NDKs are installed. Same NDK
+    // as scripts/build-golib.sh.
+    ndkVersion = libs.versions.ndk.get()
+
     defaultConfig {
         // Also named in ../baselineprofile/build.gradle.kts (targetAppId),
         // with the -Pe2e suffix below. Change both together.

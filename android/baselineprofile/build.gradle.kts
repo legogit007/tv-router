@@ -57,10 +57,12 @@ dependencies {
 
     // Macrobenchmark brings these into this module's test APK, which runs only
     // on the TV while a profile is generated, never in the app. wire-runtime
-    // 6.4.0 is affected and would otherwise be packaged in that APK. moshi
-    // 1.13.0 asks for okio 2.10.0, which already resolves to 3.17.0; declaring
-    // 3.17.0 up front means Gradle never fetches the 2.10.0 metadata, so the
-    // checksum file doesn't list an affected version that is never used.
+    // 6.4.0 is affected and would otherwise be packaged in that APK; Wire 7
+    // removed nothing that Macrobenchmark's generated Perfetto classes call,
+    // and added no abstract method they would have to implement. moshi 1.13.0
+    // asks for okio 2.10.0; declaring the okio that wire-runtime asks for up
+    // front means Gradle never fetches the 2.10.0 metadata, so the checksum
+    // file doesn't list an affected version that is never used.
     constraints {
         implementation(libs.wire.runtime) {
             because("GHSA-9rm7-3qhh-h2mc fixed in 6.4.5")

@@ -472,17 +472,20 @@ func copyHalf(dst, src net.Conn) {
 	}
 }
 
-func (d *directNet) onUDP(req *udp.ForwarderRequest) {
+// onUDP always reports the datagram as handled: an unhandled one makes the
+// stack answer with ICMP port unreachable, and a dropped flow should look
+// like a firewall that says nothing.
+func (d *directNet) onUDP(req *udp.ForwarderRequest) bool {
 	id := req.ID()
 	dst, ok := d.dest(id.LocalAddress, id.LocalPort)
 	if !ok || !d.reserve() {
-		return // dropped, as by a firewall
+		return true // dropped, as by a firewall
 	}
 	var wq waiter.Queue
 	ep, e := req.CreateEndpoint(&wq)
 	if e != nil {
 		d.release()
-		return
+		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
 	idle := directUDPIdle
@@ -502,6 +505,7 @@ func (d *directNet) onUDP(req *udp.ForwarderRequest) {
 		d.dialed.Add(1)
 		d.relayUDP(in, out, idle)
 	}()
+	return true
 }
 
 // relayUDP passes datagrams both ways until neither way has carried one
