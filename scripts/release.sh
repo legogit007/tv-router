@@ -234,7 +234,7 @@ APK_SHA=$(shasum -a 256 "$APK" | cut -d' ' -f1)
 # The signing certificate must stay the same from release to release, or
 # Android won't install the update over the old version.
 # shellcheck disable=SC2016 # the backticks are literal Markdown
-PREV_CERT=$(gh release view --json body --jq .body 2>/dev/null |
+PREV_CERT=$(gh release view -R "$REPO" --json body --jq .body 2>/dev/null |
   sed -n 's/.*Signing certificate SHA-256: `\([0-9a-f]*\)`.*/\1/p' | head -1 || true)
 if [ -n "$PREV_CERT" ] && [ "$PREV_CERT" != "$CERT_SHA" ]; then
   die "Signing certificate differs from the latest release ($PREV_CERT)."
@@ -266,7 +266,7 @@ The certificate digest is the same for every release. If it isn't, don't
 install the APK.
 
 \`\`\`bash
-gh release verify-asset $TAG $APK_NAME
+gh release verify-asset $TAG $APK_NAME -R $REPO
 \`\`\`
 
 GitHub Actions built \`$UNSIGNED_NAME\` from this commit and attested it
@@ -293,16 +293,26 @@ ask "Tag $TAG, push the tag and upload a draft release?" || die "Stopped. Nothin
 
 git tag -a "$TAG" -m "TV Router $VERSION"
 git push origin "refs/tags/$TAG"
-(cd "$OUT" && gh release create "$TAG" --verify-tag --draft \
+# gh runs in $OUT, which isn't a git checkout, so it must be told the repository.
+if ! (cd "$OUT" && gh release create "$TAG" -R "$REPO" --verify-tag --draft \
   --title "TV Router $VERSION" --notes-file notes.md \
-  "${ASSETS[@]}" SHA256SUMS)
+  "${ASSETS[@]}" SHA256SUMS); then
+  # The tag is already on GitHub and release tags can't be deleted, so keep
+  # the signed files: without them this version can't be released.
+  trap - EXIT
+  die "The upload failed after $TAG was pushed. The files are kept in $OUT.
+If no draft exists yet, retry with:
+  (cd $OUT && gh release create $TAG -R $REPO --verify-tag --draft --title 'TV Router $VERSION' --notes-file notes.md ${ASSETS[*]} SHA256SUMS)
+If a draft exists, add the missing files with:
+  (cd $OUT && gh release upload $TAG -R $REPO --clobber ${ASSETS[*]} SHA256SUMS)"
+fi
 
 echo
-echo "Draft: $(gh release view "$TAG" --json url --jq .url)"
+echo "Draft: $(gh release view "$TAG" -R "$REPO" --json url --jq .url)"
 echo "Check it on GitHub (the notes and all six files), then come back."
 if ask "Publish $TAG now?"; then
-  gh release edit "$TAG" --draft=false
-  echo "Published: $(gh release view "$TAG" --json url --jq .url)"
+  gh release edit "$TAG" -R "$REPO" --draft=false
+  echo "Published: $(gh release view "$TAG" -R "$REPO" --json url --jq .url)"
 else
-  echo "Left as a draft. Publish it later with: gh release edit $TAG --draft=false"
+  echo "Left as a draft. Publish it later with: gh release edit $TAG -R $REPO --draft=false"
 fi

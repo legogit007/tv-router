@@ -7,7 +7,10 @@ how things work.
 
 ## [Unreleased]
 
-## [0.21.0] - 2026-12-12
+## [0.21.1] - 2026-12-12
+
+The first release with the changes below. Version 0.21.0 was tagged but never
+released: the release script stopped before uploading it.
 
 ### Added
 - Releases also carry the APK unsigned, built and attested by GitHub Actions
@@ -40,6 +43,9 @@ how things work.
   longer zooms the page in and leaves it cut off at the edges.
 - After making a backup on the phone page, Back now shows the backup form
   with its passphrase hint cleared and the passphrases hidden again.
+- The release script names the repository when it uploads a release, so the
+  upload no longer fails with "not a git repository". If an upload fails after
+  the tag is pushed, it now keeps the signed files and prints how to retry.
 
 ## [0.20.0] - 2026-12-11
 
@@ -168,8 +174,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.21.0...HEAD
-[0.21.0]: https://github.com/legogit007/tv-router/compare/v0.20.0...v0.21.0
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/legogit007/tv-router/compare/v0.20.0...v0.21.1
 [0.20.0]: https://github.com/legogit007/tv-router/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/legogit007/tv-router/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/legogit007/tv-router/releases/tag/v0.19.0
