@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      NDK_VERSION: 28.2.13676358
+      NDK_VERSION: 30.0.16248370
       REFERENCE_DIR: android/app/src/screenshotTestDefaultDebug/reference
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +51,7 @@ jobs:
         # The same script as docs/building.md and release builds, so this
         # library is byte-identical to theirs.
         run: scripts/build-golib.sh
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # Downloaded dependencies are cached by the next step instead.
           gradle-home-cache-excludes: caches/modules-2

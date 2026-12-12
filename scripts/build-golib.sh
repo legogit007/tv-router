@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NDK_VERSION=28.2.13676358
+NDK_VERSION=30.0.16248370
 
 # gomobile writes the absolute folder it builds the Go module in into the
 # library (a `replace` line it generates, which Go keeps in the build info
