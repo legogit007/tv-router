@@ -14,13 +14,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -29,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -44,6 +48,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
@@ -288,7 +294,7 @@ private fun PhoneQuestion(
  */
 @Composable
 internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
-    var text by remember { mutableStateOf("") }
+    val keyField = rememberTextFieldState()
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
@@ -300,22 +306,27 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
     Column(Modifier.fillMaxWidth(0.7f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.proxycheck_key), style = MaterialTheme.typography.headlineSmall)
         PaneText(stringResource(R.string.proxycheck_key_screen))
-        androidx.compose.foundation.text.BasicTextField(
-            value = text,
-            // Only what a key can hold (ASCII letters, digits, hyphens), so Save can't fail.
-            onValueChange = { v -> text = v.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }.take(64) },
-            singleLine = true,
+        BasicTextField(
+            state = keyField,
+            // Only what a key can hold (ASCII letters, digits, hyphens), so Save
+            // can't fail. Other characters are dropped rather than the whole
+            // edit refused, so a pasted key with a stray space still goes in.
+            inputTransformation = {
+                val kept = asCharSequence().filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }.take(64)
+                if (!kept.contentEquals(asCharSequence())) replace(0, length, kept)
+            },
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.titleMedium.copy(
                 color = MaterialTheme.colorScheme.onSurface,
                 fontFamily = FontFamily.Monospace
             ),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = false,
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done
             ),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { actions.saveProxycheckKey(text) }),
+            onKeyboardAction = { actions.saveProxycheckKey(keyField.text.toString()) },
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
@@ -332,8 +343,8 @@ internal fun KeyScreen(keySet: Boolean, actions: UiActions) {
         )
         ListItem(
             selected = false,
-            enabled = text.isNotEmpty(),
-            onClick = { actions.saveProxycheckKey(text) },
+            enabled = keyField.text.isNotEmpty(),
+            onClick = { actions.saveProxycheckKey(keyField.text.toString()) },
             headlineContent = { Text(stringResource(R.string.proxycheck_key_save)) }
         )
         if (keySet) {
