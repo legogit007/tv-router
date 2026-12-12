@@ -7,17 +7,30 @@ how things work.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-12
+
 ### Added
 - Releases also carry the APK unsigned, built and attested by GitHub Actions
   from the release's commit (SLSA build provenance), its SBOM and the signed
   attestations. The signed APK is that APK plus the release signature, which
   anyone can check (docs/building.md, Verify a release).
+- The release APK is reproducible: building the same commit again gives a
+  byte-identical APK (docs/building.md, Reproducible builds).
 
 ### Changed
 - The main screen's state now lives in a ViewModel instead of the screen
   itself, so a speed test, location check or the log carry on if Android
   recreates the screen (for example after you change the TV's language). No
   change to what you see or how routing works.
+- The app starts about 31% faster (median cold start on a Google TV
+  Streamer), using a Baseline Profile recorded on the TV.
+- Settings are now stored with Jetpack DataStore. Existing settings move over
+  on the first start after updating.
+- Loading the blocklists needs less memory: peak about 11 MB instead of
+  16-18 MB.
+- Updated the network stack (gVisor) used by the routing engine, the Android
+  NDK it is built with (r30), and the other libraries and build tools to their
+  latest stable releases.
 
 ### Fixed
 - The computer commands shown in Countries and Diagnostics now name this
@@ -155,7 +168,8 @@ The first versions were a prototype: a Go router bound to Android with
 gomobile, one VPN carrying only chosen apps, one WireGuard tunnel per country,
 and the leak rule (an app whose country can't connect gets no network).
 
-[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/legogit007/tv-router/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/legogit007/tv-router/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/legogit007/tv-router/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/legogit007/tv-router/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/legogit007/tv-router/releases/tag/v0.19.0
