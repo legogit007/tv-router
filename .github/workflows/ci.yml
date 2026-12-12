@@ -209,6 +209,49 @@ jobs:
             second/in/another/folder/${{ env.APK }}
           retention-days: 7
 
+  temp-sections:
+    name: TEMPORARY library sections
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: golib/go.mod
+          cache-dependency-path: golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "ndk;$NDK_VERSION" > /dev/null
+      - run: |
+          scripts/build-golib.sh
+          unzip -p android/app/libs/golib.aar jni/arm64-v8a/libgojni.so > "$RUNNER_TEMP/so"
+          "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -n "$RUNNER_TEMP/so"
+          python3 -I - "$RUNNER_TEMP/so" <<'PYEOF'
+          import sys, hashlib, struct
+          d = open(sys.argv[1], 'rb').read()
+          is64 = d[4] == 2
+          if is64:
+              shoff, = struct.unpack_from('<Q', d, 0x28); shentsize, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3A)
+          else:
+              shoff, = struct.unpack_from('<I', d, 0x20); shentsize, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x2E)
+          def sh(i):
+              o = shoff + i * shentsize
+              return struct.unpack_from('<IIQQQQ' if is64 else '<IIIIII', d, o)
+          stroff = sh(shstrndx)[4]
+          for i in range(shnum):
+              name, typ, flags, addr, off, size = sh(i)
+              n = d[stroff + name: d.index(b'\0', stroff + name)].decode()
+              data = d[off:off + size] if typ != 8 else b''
+              print(f"{n:22} addr={addr:#x} size={size:#x} sha={hashlib.sha256(data).hexdigest()[:16]}")
+          PYEOF
+
   kotlin-style:
     name: Kotlin style
     runs-on: ubuntu-latest

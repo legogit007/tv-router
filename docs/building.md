@@ -337,9 +337,10 @@ What keeps the build reproducible, and must stay that way:
   build folder, NDK 28.2.13676358 and Temurin 21's `javac`. Two things
   differ between the macOS and Linux NDKs, and the script evens them out: it
   names the build ID (`--build-id=sha1`), which Go otherwise asks for only on
-  Linux, and removes the `.comment` section, where the NDK's prebuilt
-  start-up object records which compiler built it. A Mac and Linux give the
-  same library.
+  Linux, leaves out Go's own build ID (`-buildid=`), which hashes in the C
+  compiler's version, and removes the `.comment` section, where the NDK's
+  prebuilt start-up object records which compiler built it. A Mac and Linux
+  give the same library.
 - The release is built from a clean checkout of the tagged commit. The APK
   doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
   finds none (git's folder is one level up) and writes
