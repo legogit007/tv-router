@@ -55,7 +55,7 @@ cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > 
 Then make the change and run the same into `new.txt`:
 
 ```bash
-cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > new.txt && go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt
+cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > new.txt && go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce old.txt new.txt
 ```
 
 Fuzz the parsers that read untrusted input (configs, DNS and the phone upload)
