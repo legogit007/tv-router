@@ -17,6 +17,10 @@ how things work.
 - The computer commands shown in Countries and Diagnostics now name this
   copy of the app, so a separate test copy no longer points them at the
   installed app.
+- On an iPhone, tapping the phone page's "Paste the text instead" box no
+  longer zooms the page in and leaves it cut off at the edges.
+- After making a backup on the phone page, Back now shows the backup form
+  with its passphrase hint cleared and the passphrases hidden again.
 
 ## [0.20.0] - 2026-12-11
 

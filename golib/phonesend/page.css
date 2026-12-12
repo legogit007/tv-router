@@ -179,10 +179,12 @@ select {
   appearance: auto;
   min-height: 48px;
 }
+/* 16px, not smaller: iOS Safari zooms the page in on any field with a
+   smaller font when it gets focus, and leaves it zoomed afterwards. */
 textarea {
   height: 9em;
   font:
-    13px/1.4 ui-monospace,
+    16px/1.4 ui-monospace,
     Menlo,
     monospace;
   margin-top: 8px;
