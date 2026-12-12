@@ -659,6 +659,10 @@
           make.disabled = false;
           if (!x.r.ok || !x.j.ok) return failed(x, backupErr);
           pass1.value = pass2.value = '';
+          // Back returns to this form: its hint and Show button must match
+          // the now empty fields.
+          checkPass();
+          showPass(false);
           showResult(
             'wait',
             'Now look at your TV',
