@@ -55,9 +55,11 @@ export PATH="$BUILD_DIR/bin:$PATH"
 # --build-id=sha1: Go asks the linker for a build ID only if a test link
 # for the host (not Android) accepts the flag, which it does on Linux and not
 # on macOS. Naming it here gives every host the same build ID, a hash of the
-# library's own contents.
+# library's own contents. -buildid= leaves out Go's own build ID, which
+# hashes in the C compiler's version text, and that differs between the
+# macOS and Linux NDKs.
 gomobile bind -target=android/arm64,android/arm -androidapi 29 -trimpath \
-  -ldflags="-s -w -extldflags=-Wl,--build-id=sha1" \
+  -ldflags="-s -w -buildid= -extldflags=-Wl,--build-id=sha1" \
   -o "$BUILD_DIR/gomobile.aar" ./wgprobe ./tvroute ./phonesend
 
 # The NDK links its own prebuilt crtbegin_so.o into the library, and the
