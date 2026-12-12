@@ -111,16 +111,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
       - name: Build golib.aar (gomobile)
-        working-directory: golib
-        # Same flags as docs/building.md. `go install tool` installs gomobile
-        # and gobind at the golang.org/x/mobile version pinned in go.mod.
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          go install tool
-          gomobile init
-          mkdir -p ../android/app/libs
-          gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" \
-            -o ../android/app/libs/golib.aar ./wgprobe ./tvroute ./phonesend
+        # The same script as docs/building.md and release builds, so this
+        # library is byte-identical to theirs.
+        run: scripts/build-golib.sh
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # Downloaded dependencies are cached by the next step instead.
@@ -146,6 +139,102 @@ jobs:
         # lintDebug as well as lintRelease: unit tests exist only for the debug
         # build, so lintRelease never sees the test sources.
         run: ../scripts/gradle-ci.sh --no-daemon testDebugUnitTest testDebugScreenshotTestDefaultTestSuite lintDebug lintRelease assembleRelease
+
+  # F-Droid publishes a developer-signed APK only if its own build of the same
+  # commit is byte-identical to it apart from the signature, and the release
+  # APK signed on the maintainer's Mac must match the one CI builds. Two
+  # builds of this commit in different folders must give the same APK.
+  reproducible:
+    name: Reproducible release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 28.2.13676358
+      APK: android/app/build/outputs/apk/release/app-release-unsigned.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: first
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: second/in/another/folder
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: first/golib/go.mod
+          cache-dependency-path: first/golib/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Downloaded dependencies are cached by the next step instead.
+          gradle-home-cache-excludes: caches/modules-2
+      # As in the android job: the downloaded dependencies, keyed on
+      # verification-metadata.xml and the Gradle version.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-modules-${{ runner.os }}-${{ github.job }}-${{ hashFiles('first/android/gradle/verification-metadata.xml', 'first/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-modules-${{ runner.os }}-${{ github.job }}-
+      - name: First build
+        working-directory: first
+        run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
+      # A build that reused the first one's work would hide a step that isn't
+      # deterministic: both would get its one output. So the second build has
+      # its own Gradle User Home (artifact transforms such as dexed libraries,
+      # compiled build scripts) and Go build cache. It reads the downloaded
+      # dependencies from a copy of the first build's, as Gradle's read-only
+      # dependency cache (without lock and gc files, as Gradle's docs ask), so
+      # nothing comes from Maven Central twice.
+      - name: Second build, sharing only downloads
+        working-directory: second/in/another/folder
+        run: |
+          ro_cache="$RUNNER_TEMP/gradle-ro-cache"
+          mkdir -p "$ro_cache"
+          rsync -a --exclude '*.lock' --exclude gc.properties ~/.gradle/caches/modules-2 "$ro_cache/"
+          export GRADLE_RO_DEP_CACHE="$ro_cache"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home-second"
+          export GOCACHE="$RUNNER_TEMP/go-cache-second"
+          mkdir -p "$GRADLE_USER_HOME"
+          # The Gradle distribution the wrapper unpacked, instead of a second download.
+          cp -R ~/.gradle/wrapper "$GRADLE_USER_HOME/"
+          scripts/build-golib.sh
+          cd android
+          ../scripts/gradle-ci.sh --no-daemon assembleRelease
+          # Evidence that this build ran its own artifact transforms (each
+          # leaves a workspace in its Gradle home) and downloaded nothing.
+          echo "Artifact transforms run: $(find "$GRADLE_USER_HOME"/caches/*/transforms -mindepth 1 -maxdepth 1 -type d | wc -l)"
+          echo "Files downloaded: $(find "$GRADLE_USER_HOME/caches/modules-2/files-2.1" -type f 2>/dev/null | wc -l)"
+      - name: Compare
+        run: |
+          sha256sum "first/$APK" "second/in/another/folder/$APK"
+          # Each entry's CRC-32, to compare with a build made elsewhere.
+          unzip -v "first/$APK"
+          if ! cmp "first/$APK" "second/in/another/folder/$APK"; then
+            diff <(unzip -v "first/$APK") <(unzip -v "second/in/another/folder/$APK") || true
+            echo "::error::The two release builds differ."
+            exit 1
+          fi
+      # Both APKs, to look at the difference with diffoscope.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unreproducible-apks
+          path: |
+            first/${{ env.APK }}
+            second/in/another/folder/${{ env.APK }}
+          retention-days: 7
 
   kotlin-style:
     name: Kotlin style

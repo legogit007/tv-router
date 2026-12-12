@@ -22,7 +22,8 @@ UNSIGNED="$ROOT/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 [ -f "$UNSIGNED" ] || { echo "No release build at $UNSIGNED. Run: cd android && ./gradlew assembleRelease" >&2; exit 1; }
 [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE. See docs/building.md, section 4, or set TVROUTER_KEYSTORE." >&2; exit 1; }
 
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ALIAS" --out "$SIGNED" "$UNSIGNED"
+# --alignment-preserved keeps every entry as built, as release.sh does.
+"$BUILD_TOOLS/apksigner" sign --alignment-preserved --ks "$KEYSTORE" --ks-key-alias "$ALIAS" --out "$SIGNED" "$UNSIGNED"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$SIGNED" | grep -i "SHA-256"
 
 pick_tv

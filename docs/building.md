@@ -8,21 +8,23 @@ both, run the checks CI runs, then sign and install the app on a TV.
 
 | Tool | Version |
 |---|---|
-| Go | the `toolchain` in `golib/go.mod` (newer Go downloads it itself) |
-| JDK | A JDK in `JAVA_HOME` or on your `PATH` starts the Gradle wrapper (Android Studio's bundled JDK does). Gradle itself runs on Eclipse Temurin 21, as set in `android/gradle/gradle-daemon-jvm.properties`, and downloads it into `~/.gradle/jdks` if it isn't installed |
+| Go | exactly the `toolchain` in `golib/go.mod`; `scripts/build-golib.sh` sets `GOTOOLCHAIN` to it, and Go downloads it if needed |
+| JDK | Eclipse Temurin 21 in `JAVA_HOME`. gomobile compiles the library's Java classes with its `javac`, and Gradle runs on Temurin 21 too, as set in `android/gradle/gradle-daemon-jvm.properties` (it downloads it into `~/.gradle/jdks` if it isn't installed) |
 | Android SDK packages | `platform-tools`, `platforms;android-37.1`, `build-tools;36.0.0`, `ndk;28.2.13676358` |
-| gomobile and gobind | `go install tool` from `golib/` (the `tool` entries in `go.mod`, at the version pinned there), then `gomobile init` |
+| gomobile and gobind | `scripts/build-golib.sh` installs them at the version `golib/go.mod` pins (its `tool` entries). Don't run `gomobile init`: it replaces gobind with the newest release |
 | Gradle | the wrapper in `android/` (version and checksum pinned) |
 
 The environment, with Android Studio's default paths on macOS (adjust for your
 system):
 
 ```bash
-export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+export JAVA_HOME="$(ls -d ~/.gradle/jdks/eclipse_adoptium-21-*/jdk-21*/Contents/Home | tail -1)"
 export ANDROID_HOME="$HOME/Library/Android/sdk"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 export PATH="$JAVA_HOME/bin:$PATH:$ANDROID_HOME/platform-tools:$(go env GOPATH)/bin"
 ```
+
+That `JAVA_HOME` is the Temurin 21 Gradle downloads on its first run; any
+Temurin 21 works.
 
 ## 1. Checks
 
@@ -69,15 +71,16 @@ cd golib && go test -run=NONE -fuzz=FuzzParseAndRewrite -fuzztime=180s ./tvroute
 
 ## 2. Build the Go library
 
-`-trimpath` and `-ldflags="-s -w"` keep file paths and debug information out of
-the library. gomobile still records the folder it builds in, so build from a
-neutral folder rather than your home directory:
-
 ```bash
-rm -rf /tmp/tvrouter-build && mkdir -p /tmp/tvrouter-build && cp -R golib /tmp/tvrouter-build/ && (cd /tmp/tvrouter-build/golib && gomobile bind -target=android -androidapi 29 -trimpath -ldflags="-s -w" -o ../golib.aar ./wgprobe ./tvroute ./phonesend) && mkdir -p android/app/libs && cp /tmp/tvrouter-build/golib.aar android/app/libs/golib.aar && rm -rf /tmp/tvrouter-build
+scripts/build-golib.sh
 ```
 
-`golib.aar` is a build output and is ignored by git.
+It writes `android/app/libs/golib.aar` (a build output, ignored by git) with
+`gomobile bind`, the same way CI does, so the same commit gives the same bytes
+on any machine. `-trimpath` and `-ldflags="-s -w"` keep file paths and debug
+information out. gomobile still records the folder it builds the module in
+([golang/go#73097](https://github.com/golang/go/issues/73097)), so the script
+always builds in `/tmp/tvrouter-build` and checks the recorded folder.
 
 ## 3. Build the app
 
@@ -195,8 +198,13 @@ changed with `TVROUTER_KEYSTORE`, `TVROUTER_KEY_ALIAS` and
 `TVROUTER_SIGNED_APK`. To sign by hand:
 
 ```bash
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks ~/.tvrouter/release.jks --ks-key-alias tvrouter --out ~/.tvrouter/tvrouter-release.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --alignment-preserved --ks ~/.tvrouter/release.jks --ks-key-alias tvrouter --out ~/.tvrouter/tvrouter-release.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
+
+`--alignment-preserved` keeps every file in the APK exactly as built. Without
+it, apksigner (build-tools 35 and later) re-pads the uncompressed files, and
+the signed APK no longer matches anyone else's build of the same commit apart
+from the signature (see [Reproducible builds](#9-reproducible-builds)).
 
 ```bash
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ~/.tvrouter/tvrouter-release.apk
@@ -315,3 +323,57 @@ title and notes can be edited, so a mistake means a new version.
 
 The latest release is always at
 `https://github.com/legogit007/tv-router/releases/latest`.
+
+## 9. Reproducible builds
+
+Two builds of the same commit give a byte-identical
+`app-release-unsigned.apk`, whatever folder or machine they run in, as long as
+the toolchain is the one in [Toolchain](#toolchain). The Reproducible release
+APK job in CI builds every pull request twice, in different folders, and fails
+if the APKs differ. This is what lets anyone, F-Droid included
+([Reproducible Builds](https://f-droid.org/docs/Reproducible_Builds/)),
+check that a release APK was built from the published source.
+
+To reproduce a release, check out its tag in a clean clone and build it:
+
+```bash
+git clone https://github.com/legogit007/tv-router.git && cd tv-router && git checkout vX.Y.Z
+```
+
+```bash
+scripts/build-golib.sh && (cd android && ./gradlew assembleRelease)
+```
+
+Then check that the release APK is your build plus its signature, with
+[apksigcopier](https://github.com/obfusk/apksigcopier) (it copies the
+release's signature onto your build and verifies the result):
+
+```bash
+apksigcopier compare tv-router-X.Y.Z.apk --unsigned android/app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+What keeps the build reproducible, and must stay that way:
+
+- The Go library is built only with `scripts/build-golib.sh`: the toolchain
+  pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
+  build folder, NDK 28.2.13676358 and Temurin 21's `javac`. Some things
+  differ between the macOS and Linux NDKs, and the script evens them out: it
+  leaves out the linker's build ID (`--build-id=none`), which Go otherwise
+  asks for only on Linux and which would cover the bytes that differ, leaves
+  out Go's own build ID (`-buildid=`), which hashes in the C
+  compiler's version, and removes the `.comment` section, where the NDK's
+  prebuilt start-up object records which compiler built it. A Mac and Linux
+  give the same library.
+- Only the JDK's major version (21) is pinned. Temurin 21.0.13+2 (CI) and
+  21.0.13.1+2 (Mac) gave the same APK; `scripts/build-golib.sh` prints its
+  `javac` version, so if a Mac build stops matching CI's after a new Temurin
+  21 release, compare those first.
+- The release is built from a clean checkout of the tagged commit. The APK
+  doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
+  finds none (git's folder is one level up) and writes
+  `NO_SUPPORTED_VCS_FOUND` into `META-INF/version-control-info.textproto`,
+  the same on every machine.
+- Release APKs are signed with `--alignment-preserved` (section 4).
+- If the CI job fails, download its `unreproducible-apks` artifact and compare
+  the two APKs with [diffoscope](https://diffoscope.org) to find the file that
+  differs, then fix why it differs.
