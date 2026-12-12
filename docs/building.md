@@ -297,32 +297,134 @@ read.
 
 ## 8. Publish a release
 
-Releases go on GitHub Releases: a `vX.Y.Z` tag on `main`, the signed APK and a
-`SHA256SUMS` file. The notes are that version's section of `CHANGELOG.md`, plus
-the APK's SHA-256 and the signing certificate's SHA-256. The APK is signed on
-your Mac, so the key never goes to GitHub.
+Releases go on GitHub Releases: a `vX.Y.Z` tag on `main` and these files:
+
+| File | What it is |
+|---|---|
+| `tv-router-X.Y.Z.apk` | the APK to install, signed with the release key |
+| `tv-router-X.Y.Z-unsigned.apk` | the same APK without the signature, built by GitHub Actions |
+| `tv-router-X.Y.Z.cdx.json` | its SBOM (CycloneDX): the Maven libraries and Go modules in the APK |
+| `tv-router-X.Y.Z.provenance.sigstore.json` | GitHub's signed SLSA build provenance for the unsigned APK and the SBOM |
+| `tv-router-X.Y.Z.sbom.sigstore.json` | GitHub's signed attestation binding the SBOM to the unsigned APK |
+| `SHA256SUMS` | the SHA-256 of each file above |
+
+The notes are that version's section of `CHANGELOG.md`, plus the APK's
+SHA-256, the signing certificate's SHA-256, the commit, and the commands in
+[Verify a release](#verify-a-release).
+
+The [Release build workflow](../.github/workflows/release.yml) builds the
+unsigned APK on a GitHub-hosted runner and attests it with
+[`actions/attest`](https://github.com/actions/attest). It never signs or
+publishes. The APK is signed on your Mac only after your own build of the
+same commit has matched it byte for byte, so the key never goes to GitHub.
 
 1. Bump `versionCode` and `versionName` in `android/app/build.gradle.kts`, and
    move the changes under `[Unreleased]` in `CHANGELOG.md` to a new
    `## [X.Y.Z] - YYYY-MM-DD` section with its link at the bottom.
-2. Merge that to `main`, pull, and build the release APK from it (sections 1–3).
-3. Run the script. It checks that `main` matches GitHub, the build is that
-   version and isn't older than the last commit, the APK has one non-debug
-   signer, the certificate matches the previous release's, and 16 KB
-   alignment. It asks before it tags and uploads a draft, and again before it
-   publishes:
+2. Merge that to `main` and pull.
+3. Run the script:
 
 ```bash
 scripts/release.sh
 ```
 
+It checks that `main` matches GitHub, then:
+
+- starts the Release build workflow on `main` (or reuses a successful run for
+  this commit), and builds the same commit on your Mac meanwhile, with
+  Temurin 21 (`JAVA_HOME`, or the one Gradle downloaded);
+- downloads the workflow's unsigned APK, SBOM and attestation bundles and
+  checks them with `gh attestation verify`: signed by this repository's
+  `release.yml`, for this commit on `main`, on a GitHub-hosted runner, both
+  from GitHub's attestation store and from the bundle files;
+- stops unless the workflow's APK and yours have the same SHA-256;
+- signs it with `--alignment-preserved` (apksigner asks for the keystore
+  password) and checks for one non-debug signer, the same certificate as the
+  previous release, and 16 KB alignment;
+- asks before it tags and uploads a draft, and again before it publishes.
+
+`scripts/release.sh --dry-run` does all of that on the current branch (pushed
+and clean) and stops before signing; nothing is signed, tagged or uploaded.
+To run only the workflow, on any branch:
+
+```bash
+gh workflow run release.yml --ref "$(git branch --show-current)"
+```
+
 Turn on release immutability once, in the repository's Settings › Releases
 (**Enable release immutability**). It applies to releases published after that:
 their tag can't be moved or deleted and their files can't be changed. Only the
-title and notes can be edited, so a mistake means a new version.
+title and notes can be edited, so a mistake means a new version. GitHub also
+attests each immutable release's files, which `gh release verify-asset`
+checks.
 
 The latest release is always at
 `https://github.com/legogit007/tv-router/releases/latest`.
+
+### Verify a release
+
+Anyone can check a release with the [GitHub CLI](https://cli.github.com),
+`apksigner` (Android SDK build-tools) and
+[apksigcopier](https://github.com/obfusk/apksigcopier). Download the release's
+files, then:
+
+1. The files are the release's own, unchanged since it was published:
+
+   ```bash
+   gh release verify-asset vX.Y.Z tv-router-X.Y.Z.apk -R legogit007/tv-router
+   ```
+
+   ```bash
+   shasum -a 256 --ignore-missing -c SHA256SUMS
+   ```
+
+2. GitHub Actions built the unsigned APK from the release's commit with the
+   release workflow (SLSA Build Level 2 provenance). Take the commit from the
+   release notes, or `git rev-parse vX.Y.Z^{commit}` in a clone:
+
+   ```bash
+   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/tv-router --signer-workflow legogit007/tv-router/.github/workflows/release.yml --source-ref refs/heads/main --source-digest COMMIT --deny-self-hosted-runners
+   ```
+
+   The SBOM is the one attested for that APK:
+
+   ```bash
+   gh attestation verify tv-router-X.Y.Z-unsigned.apk --repo legogit007/tv-router --signer-workflow legogit007/tv-router/.github/workflows/release.yml --predicate-type https://cyclonedx.org/bom --format json --jq '.[].verificationResult.statement.predicate.components | length'
+   ```
+
+   Without network access to GitHub, add `--bundle tv-router-X.Y.Z.provenance.sigstore.json`
+   (or the `.sbom.` bundle with `--predicate-type https://cyclonedx.org/bom`).
+
+3. The signed APK is the attested APK plus the release signature, and
+   nothing else:
+
+   ```bash
+   apksigcopier compare tv-router-X.Y.Z.apk --unsigned tv-router-X.Y.Z-unsigned.apk
+   ```
+
+4. It's signed with the release key, whose certificate SHA-256 is in the
+   [README](../README.md#install):
+
+   ```bash
+   apksigner verify --print-certs tv-router-X.Y.Z.apk
+   ```
+
+The attestation covers the unsigned APK because the signature is made after
+it, on the maintainer's Mac. Step 3 closes that gap. To check the source
+itself, build the commit yourself (section 9) and compare your APK with
+`tv-router-X.Y.Z-unsigned.apk`; they are byte-identical.
+
+Why Build Level 2 and not 3: SLSA Build L3 needs a build platform that keeps
+builds from influencing each other and the signing key away from the build
+steps. GitHub reaches it with a reusable workflow that other repositories
+share. Here that workflow would live in the same repository, edited by the
+same maintainer, so it would add no isolation. Instead, the build job gets no
+signing token: only the separate attest job, which runs no project code, can
+get a Sigstore certificate. The release build uses no cache that something
+else could have written, except Gradle's downloaded dependencies, which Gradle
+checks against `verification-metadata.xml`. And every release is rebuilt
+independently on the maintainer's Mac and must match, which catches tampering
+during the build that provenance alone can't.
 
 ## 9. Reproducible builds
 
@@ -342,6 +444,13 @@ git clone https://github.com/legogit007/tv-router.git && cd tv-router && git che
 
 ```bash
 scripts/build-golib.sh && (cd android && ./gradlew assembleRelease)
+```
+
+Your build should be byte-identical to the release's
+`tv-router-X.Y.Z-unsigned.apk`:
+
+```bash
+shasum -a 256 android/app/build/outputs/apk/release/app-release-unsigned.apk tv-router-X.Y.Z-unsigned.apk
 ```
 
 Then check that the release APK is your build plus its signature, with
@@ -374,6 +483,9 @@ What keeps the build reproducible, and must stay that way:
   `NO_SUPPORTED_VCS_FOUND` into `META-INF/version-control-info.textproto`,
   the same on every machine.
 - Release APKs are signed with `--alignment-preserved` (section 4).
+- `scripts/release.sh` refuses to sign unless the Release build workflow's
+  APK and the Mac's are identical, so every release is checked this way
+  before it is published.
 - If the CI job fails, download its `unreproducible-apks` artifact and compare
   the two APKs with [diffoscope](https://diffoscope.org) to find the file that
   differs, then fix why it differs.

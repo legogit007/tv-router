@@ -135,6 +135,13 @@ apksigner verify --print-certs tv-router-X.Y.Z.apk
 gh release verify-asset vX.Y.Z tv-router-X.Y.Z.apk -R legogit007/tv-router
 ```
 
+Each release also carries the same APK unsigned, built and attested by GitHub
+Actions from the release's commit (SLSA build provenance), and its SBOM. The
+maintainer signs it only after building the same commit and getting a
+byte-identical APK. [Verify a release](docs/building.md#verify-a-release)
+shows how to check the attestation and that the signed APK is that APK plus
+the signature.
+
 Needs Android TV or Google TV on Android 10 or later. Tested on a Google TV
 Streamer.
 

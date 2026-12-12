@@ -1,7 +1,10 @@
+import org.cyclonedx.model.Component
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.androidx.baselineprofile)
+    alias(libs.plugins.cyclonedx)
 }
 
 android {
@@ -162,4 +165,19 @@ dependencies {
             .plus(listOf(libs.bouncycastle.bcprov, libs.bouncycastle.bcpkix, libs.bouncycastle.bcutil))
             .forEach { add("androidLintTool", it) }
     }
+}
+
+// The SBOM of the release APK, for the release workflow to attest: the
+// libraries R8 packs into the APK, which are releaseRuntimeClasspath.
+// golib.aar is a file, not a module, so the workflow adds the Go modules
+// linked into it, read from the built library.
+tasks.cyclonedxDirectBom {
+    includeConfigs = listOf("releaseRuntimeClasspath")
+    projectType = Component.Type.APPLICATION
+    componentName = "tv-router"
+    componentVersion = android.defaultConfig.versionName
+    // A dependency left out of the SBOM must fail the release, not shrink
+    // the list.
+    failOnUnresolvedDependencies = true
+    xmlOutput.unsetConvention()
 }
