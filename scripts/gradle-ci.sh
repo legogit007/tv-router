@@ -21,13 +21,34 @@ trap 'rm -f "$log"' EXIT
 # same line, so that mistake costs two retries before it fails.
 network_error="Received status code (408|429|5[0-9][0-9]) from server|Could not (GET|HEAD) '|(Read|Connect) timed out|Connection reset|could not resolve plugin artifact"
 
+# A plugin that can't be resolved names no host and no error, even with
+# --info: a repository that errors (unknown host, 5xx, or a failure after
+# Gradle's own retries) is dropped for the build and Gradle doesn't go on to
+# the next one, so any of the three plugin repositories gives the same line.
+# Only --debug says which request failed and how. So the attempts after a
+# download failure run with --debug, show only the lines a normal run shows,
+# and print the failed requests if they fail too.
+debug=false
 for wait in 60 180 0; do
-  ./gradlew "$@" 2>&1 | tee "$log"
-  status=${PIPESTATUS[0]}
+  if $debug; then
+    ./gradlew "$@" --debug > "$log" 2>&1
+    status=$?
+    sed -nE 's/^[^ ]+ \[(QUIET|LIFECYCLE|WARN|ERROR)\] \[[^]]*\] ?//p' "$log"
+  else
+    ./gradlew "$@" 2>&1 | tee "$log"
+    status=${PIPESTATUS[0]}
+  fi
   [ "$status" -eq 0 ] && exit 0
+  if $debug; then
+    echo "::group::Failed downloads (from --debug)"
+    grep -E "Could not (GET|HEAD) '|Received status code|Caused by: (java\.net|javax\.net|org\.apache\.http)|isabl(ed|ing) repository" "$log" |
+      sed -E 's/^[^ ]+ \[[A-Z]+\] \[[^]]*\] //' | sort | uniq -c
+    echo "::endgroup::"
+  fi
   if [ "$wait" -eq 0 ] || ! grep -Eq "$network_error" "$log"; then
     exit "$status"
   fi
-  echo "::warning::Gradle could not download a dependency (see the log above). Trying again in ${wait} s."
+  echo "::warning::Gradle could not download a dependency (see the log above). Trying again in ${wait} s, with --debug to record which request fails."
+  debug=true
   sleep "$wait"
 done

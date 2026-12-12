@@ -178,7 +178,10 @@ jobs:
           # Downloaded dependencies are cached by the next step instead.
           gradle-home-cache-excludes: caches/modules-2
       # As in the android job: the downloaded dependencies, keyed on
-      # verification-metadata.xml and the Gradle version.
+      # verification-metadata.xml and the Gradle version. When this job has
+      # no entry of its own (on main after a pull request, as main can't read
+      # a pull request's caches), it starts from the android job's, which
+      # builds assembleRelease too, rather than downloading everything.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -186,7 +189,9 @@ jobs:
             !~/.gradle/caches/modules-2/*.lock
             !~/.gradle/caches/modules-2/gc.properties
           key: gradle-modules-${{ runner.os }}-${{ github.job }}-${{ hashFiles('first/android/gradle/verification-metadata.xml', 'first/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-modules-${{ runner.os }}-${{ github.job }}-
+          restore-keys: |
+            gradle-modules-${{ runner.os }}-${{ github.job }}-
+            gradle-modules-${{ runner.os }}-android-
       - name: First build
         working-directory: first
         run: scripts/build-golib.sh && cd android && ../scripts/gradle-ci.sh --no-daemon assembleRelease
