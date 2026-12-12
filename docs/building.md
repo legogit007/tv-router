@@ -356,7 +356,7 @@ What keeps the build reproducible, and must stay that way:
 
 - The Go library is built only with `scripts/build-golib.sh`: the toolchain
   pinned in `golib/go.mod`, gomobile and gobind pinned in `go.mod`, the fixed
-  build folder, NDK 28.2.13676358 and Temurin 21's `javac`. Two things
+  build folder, NDK 28.2.13676358 and Temurin 21's `javac`. Some things
   differ between the macOS and Linux NDKs, and the script evens them out: it
   leaves out the linker's build ID (`--build-id=none`), which Go otherwise
   asks for only on Linux and which would cover the bytes that differ, leaves
@@ -364,6 +364,10 @@ What keeps the build reproducible, and must stay that way:
   compiler's version, and removes the `.comment` section, where the NDK's
   prebuilt start-up object records which compiler built it. A Mac and Linux
   give the same library.
+- Only the JDK's major version (21) is pinned. Temurin 21.0.13+2 (CI) and
+  21.0.13.1+2 (Mac) gave the same APK; `scripts/build-golib.sh` prints its
+  `javac` version, so if a Mac build stops matching CI's after a new Temurin
+  21 release, compare those first.
 - The release is built from a clean checkout of the tagged commit. The APK
   doesn't name the commit: AGP looks for git in `android/`, the Gradle root,
   finds none (git's folder is one level up) and writes
