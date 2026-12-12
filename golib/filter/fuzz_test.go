@@ -1,6 +1,10 @@
 package filter
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/legogit007/tv-router/golib/internal/quictest"
+)
 
 func FuzzParseList(f *testing.F) {
 	f.Add("ads.example.com\n0.0.0.0 a.b\n||c.d^\n*.e.f\n")
@@ -38,7 +42,7 @@ func FuzzTLS(f *testing.F) {
 }
 
 func FuzzQUIC(f *testing.F) {
-	f.Add(sealInitial(f, []byte{1, 2, 3, 4, 5, 6, 7, 8}, cryptoFrame(0, []byte{1, 0, 0, 1, 0})))
+	f.Add(quictest.SealInitial([]byte{1, 2, 3, 4, 5, 6, 7, 8}, quictest.CryptoFrame(0, []byte{1, 0, 0, 1, 0})))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if q, err := ParseQUICInitial(b); err == nil {
 			ParseHandshake(AssembleCrypto(q.Crypto))

@@ -32,8 +32,8 @@ short and favours small, well-tested changes.
 ## Checks
 
 ```bash
-# Go library: tests with the race detector, vet, lint
-cd golib && go test -race ./... && go vet ./... && golangci-lint run
+# Go library: tests with the race detector and coverage, vet, lint
+cd golib && go test -race -coverprofile=coverage.out ./... && go vet ./... && golangci-lint run
 
 # Phone page (JS/CSS): ESLint and Prettier
 npm ci && npm run check

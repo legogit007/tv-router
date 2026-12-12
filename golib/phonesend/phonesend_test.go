@@ -406,7 +406,7 @@ func TestWrongTokenHostOrigin(t *testing.T) {
 }
 
 func TestStopsAfterTooManyBadRequests(t *testing.T) {
-	_, _, info, c := startTest(t, 60)
+	_, ev, info, c := startTest(t, 60)
 	u, _ := url.Parse(info.URL)
 	u.Path = "/nope"
 	// favicon doesn't count.
@@ -422,12 +422,28 @@ func TestStopsAfterTooManyBadRequests(t *testing.T) {
 			closeBody(t, resp)
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
+	if why := waitStopped(t, ev); !strings.Contains(why, "wrong requests") {
+		t.Fatalf("stopped for %q", why)
+	}
 	if resp, err := c.Get(info.URL); err == nil {
 		closeBody(t, resp)
 		if resp.StatusCode == http.StatusOK {
 			t.Fatal("session still serving after too many bad requests")
 		}
+	}
+}
+
+// waitStopped returns the reason the session gave when it stopped. The stop
+// runs on its own goroutine after the request that caused it, so tests wait
+// for it instead of guessing how long it takes.
+func waitStopped(t *testing.T, ev *fakeEvents) string {
+	t.Helper()
+	select {
+	case why := <-ev.stopped:
+		return why
+	case <-time.After(10 * time.Second):
+		t.Fatal("session did not stop")
+		return ""
 	}
 }
 
@@ -469,7 +485,9 @@ func TestMaxUploads(t *testing.T) {
 	if ev.count() != maxUploads {
 		t.Fatalf("offers %d", ev.count())
 	}
-	time.Sleep(200 * time.Millisecond)
+	if why := waitStopped(t, ev); !strings.Contains(why, "maximum") {
+		t.Fatalf("stopped for %q", why)
+	}
 	c.CloseIdleConnections()
 	if resp, err := c.Get(info.URL); err == nil {
 		closeBody(t, resp)

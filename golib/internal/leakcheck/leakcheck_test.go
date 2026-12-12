@@ -20,12 +20,17 @@ func TestDetectsLeak(t *testing.T) {
 		<-ch
 	}()
 	<-started
-	time.Sleep(10 * time.Millisecond) // let it block
-	after, text, err := Count()
-	if err != nil {
-		t.Fatal(err)
+	// The goroutine counts as leaked only once it is parked on ch, which
+	// takes a moment after started is closed: check until it shows.
+	var after int
+	var text string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if after, text, err = Count(); err != nil {
+			t.Fatal(err)
+		}
+		if after > before {
+			return
+		}
 	}
-	if after <= before {
-		t.Fatalf("leak not detected: before %d, after %d\n%s", before, after, text)
-	}
+	t.Fatalf("leak not detected: before %d, after %d\n%s", before, after, text)
 }

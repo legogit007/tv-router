@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/legogit007/tv-router/golib/filter"
@@ -98,19 +99,28 @@ func TestLevelOffFiltersNothing(t *testing.T) {
 	// ipv6_test.go with blocking off).
 }
 
+// The fake clock of a synctest bubble runs the app's real 15-minute pause in
+// no time, and checks the last millisecond of it.
 func TestPauseExpires(t *testing.T) {
-	r, tn, h := labRouter(t, fullConf)
-	until := time.Now().Add(300 * time.Millisecond).UnixMilli()
-	if err := r.SetAppLevels(fmt.Sprintf("10001=1,%d", until)); err != nil {
-		t.Fatal(err)
-	}
-	if sendA(t, r, tn, h, 42030, "x.ads.example.com") {
-		t.Fatal("paused app must not be filtered")
-	}
-	time.Sleep(400 * time.Millisecond)
-	if !sendA(t, r, tn, h, 42031, "x.ads.example.com") {
-		t.Fatal("filtering must come back when the pause ends")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r, tn, h := labRouter(t, fullConf)
+		const pause = 15 * time.Minute
+		until := time.Now().Add(pause).UnixMilli()
+		if err := r.SetAppLevels(fmt.Sprintf("10001=1,%d", until)); err != nil {
+			t.Fatal(err)
+		}
+		if sendA(t, r, tn, h, 42030, "x.ads.example.com") {
+			t.Fatal("paused app must not be filtered")
+		}
+		time.Sleep(pause - time.Millisecond)
+		if sendA(t, r, tn, h, 42031, "x.ads.example.com") {
+			t.Fatal("filtered before the pause ended")
+		}
+		time.Sleep(time.Millisecond)
+		if !sendA(t, r, tn, h, 42032, "x.ads.example.com") {
+			t.Fatal("filtering must come back when the pause ends")
+		}
+	})
 }
 
 func TestOtherAppsKeepTheirLevel(t *testing.T) {

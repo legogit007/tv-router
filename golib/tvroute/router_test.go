@@ -52,7 +52,7 @@ func l4Checksum(p pkt) uint16 {
 	return ^uint16(s)
 }
 
-func buildPacket(t *testing.T, v6 bool, proto uint8, src, dst string, sport, dport uint16, payload []byte) []byte {
+func buildPacket(t testing.TB, v6 bool, proto uint8, src, dst string, sport, dport uint16, payload []byte) []byte {
 	t.Helper()
 	l4len := 8
 	if proto == protoTCP {

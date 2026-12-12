@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,7 +29,7 @@ func fakeTunnel(r *Router, country string) *tunnel {
 	return t
 }
 
-func udpFromApp(t *testing.T, sport uint16) []byte {
+func udpFromApp(t testing.TB, sport uint16) []byte {
 	return buildPacket(t, false, protoUDP, HostIPv4, "203.0.113.9", sport, 443, []byte("x"))
 }
 
@@ -117,6 +118,10 @@ func TestFlowTableIsCapped(t *testing.T) {
 }
 
 func TestFailedLookupIsCachedBriefly(t *testing.T) {
+	synctest.Test(t, testFailedLookupIsCachedBriefly)
+}
+
+func testFailedLookupIsCachedBriefly(t *testing.T) {
 	owner := &countingOwner{uid: -1} // owner unknown
 	r := NewRouter(nil, owner)
 	fakeTunnel(r, "UK")
@@ -130,10 +135,15 @@ func TestFailedLookupIsCachedBriefly(t *testing.T) {
 	if got := r.unrout.Load(); got != 100 {
 		t.Errorf("unrouted = %d, want 100 (all dropped, none leaked)", got)
 	}
-	time.Sleep(negTTL + 100*time.Millisecond)
+	time.Sleep(negTTL - time.Millisecond)
+	r.fromApps(append([]byte(nil), b...))
+	if got := owner.calls.Load(); got != 1 {
+		t.Errorf("owner lookups 1 ms before the TTL = %d, want 1", got)
+	}
+	time.Sleep(time.Millisecond)
 	r.fromApps(append([]byte(nil), b...))
 	if got := owner.calls.Load(); got != 2 {
-		t.Errorf("owner lookups after TTL = %d, want 2", got)
+		t.Errorf("owner lookups at the TTL = %d, want 2", got)
 	}
 	// A new mapping makes the cached failure irrelevant at once.
 	owner.uid = 10001
@@ -265,4 +275,53 @@ func TestPanicDropsOnlyThatPacket(t *testing.T) {
 	if tn.pushed.Load() != 1 {
 		t.Fatalf("next packet pushed %d, want 1: routing didn't carry on", tn.pushed.Load())
 	}
+}
+
+// gcFlows forgets a flow only once it has been idle for flowIdle, and a
+// failed lookup once it has expired, checked on its real 30 s tick.
+func TestGCForgetsIdleFlowsAndExpiredLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRouter(nil, uidByPort{40000: 10001, 40001: 10001})
+		tn := fakeTunnel(r, "UK")
+		if err := r.mapUID(10001, "UK"); err != nil {
+			t.Fatal(err)
+		}
+		r.fromApps(udpFromApp(t, 40000)) // goes idle
+		r.fromApps(udpFromApp(t, 40001)) // keeps sending
+		r.fromApps(udpFromApp(t, 40002)) // no owner: a failed lookup
+		counts := func() (flows, neg int) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return len(r.flows), len(r.neg)
+		}
+		if f, n := counts(); f != 2 || n != 1 {
+			t.Fatalf("flows %d, failed lookups %d", f, n)
+		}
+		stop := make(chan struct{})
+		r.wg.Add(1)
+		go r.gcFlows(stop)
+
+		time.Sleep(gcEvery)
+		synctest.Wait()
+		if f, n := counts(); f != 2 || n != 0 {
+			t.Fatalf("first tick: flows %d, failed lookups %d; want 2, 0", f, n)
+		}
+		for elapsed := gcEvery; elapsed < flowIdle; elapsed += gcEvery {
+			r.fromApps(udpFromApp(t, 40001))
+			time.Sleep(gcEvery)
+			synctest.Wait()
+		}
+		if f, _ := counts(); f != 2 { // the idle one is exactly flowIdle old: kept
+			t.Fatalf("at flowIdle: flows %d, want 2", f)
+		}
+		r.fromApps(udpFromApp(t, 40001))
+		time.Sleep(gcEvery)
+		synctest.Wait()
+		if f, _ := counts(); f != 1 {
+			t.Fatalf("after flowIdle: flows %d, want 1", f)
+		}
+		close(stop)
+		r.wg.Wait()
+		drain(tn)
+	})
 }
