@@ -35,7 +35,7 @@ cd golib && go vet ./... && go test -race -count=1 ./... && golangci-lint run
 ```
 
 ```bash
-cd golib && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+cd golib && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 CI also records test coverage (a per-package table in the job summary, and
