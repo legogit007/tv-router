@@ -50,8 +50,9 @@ uiautomator = "2.4.1"
 cyclonedx = "3.6.1"
 
 # Build-time libraries that AGP and Android Lint bring in with published
-# advisories. The constraints in ../build.gradle.kts and app/build.gradle.kts
-# raise them to these fixed releases; the reasons are given there.
+# advisories. The constraints in ../build.gradle.kts, ../app/build.gradle.kts
+# and ../baselineprofile/build.gradle.kts raise them to these fixed releases;
+# the reasons are given there.
 guava = "33.8.0-jre"
 commons-lang3 = "3.22.0"
 httpmime = "4.5.14"
@@ -59,6 +60,12 @@ jose4j = "0.9.7"
 # Bouncy Castle modules must share one version.
 bouncycastle = "1.87"
 jdom2 = "2.0.6.1"
+# wire-runtime that Macrobenchmark brings into the baselineprofile test APK;
+# the constraint is in ../baselineprofile/build.gradle.kts. 6.4.7: newest 6.x
+# on Maven Central (2026-08-24).
+wire = "6.4.7"
+# okio: the version wire-runtime 6.4.7 asks for and the build already resolves.
+okio = "3.17.0"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -94,6 +101,8 @@ bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref 
 bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bouncycastle" }
 jdom2 = { module = "org.jdom:jdom2", version.ref = "jdom2" }
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

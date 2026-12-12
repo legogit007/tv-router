@@ -118,7 +118,7 @@ checksum changed. After deliberately changing a dependency, regenerate it and
 review the diff:
 
 ```bash
-cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest updateDebugScreenshotTestDefaultTestSuite
+cd android && ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease lintDebug lintRelease testDebugUnitTest updateDebugScreenshotTestDefaultTestSuite :app:cyclonedxDirectBom
 ```
 
 On macOS that also rewrites the screenshot references; put them back with
@@ -127,6 +127,9 @@ On macOS that also rewrites the screenshot references; put them back with
 Gradle records only what it reads on your machine. To start the file over
 (Gradle's "Cleaning up the verification file"), regenerate with an empty
 `GRADLE_USER_HOME`, as CI starts, or BOM and parent POM files are left out.
+Every component listed counts: OSV-Scanner (Scorecard's Vulnerabilities check)
+reads each one as a dependency, even an old version Gradle only fetched the
+metadata of, so a stale or unconstrained entry shows up as a vulnerability.
 `aapt2` is downloaded per operating system, so a fresh file has only your
 system's jar: add the `-linux.jar` (CI) and `-windows.jar` checksums from
 Google Maven by hand.
