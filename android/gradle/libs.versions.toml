@@ -47,6 +47,10 @@ junit = "4.13.2"
 # UI Automator 2.4.1.
 androidx-test-ext-junit = "1.3.0"
 uiautomator = "2.4.1"
+# NDK that AGP strips native libraries with; ../../scripts/build-golib.sh and
+# the workflows (NDK_VERSION) build the Go library with the same one.
+# 30.0.16248370: newest in the SDK manager's stable channel.
+ndk = "30.0.16248370"
 # CycloneDX Gradle plugin: writes the release APK's SBOM, which the release
 # workflow attests.
 cyclonedx = "3.6.1"
