@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -303,3 +304,51 @@ func FuzzDirectExit(f *testing.F) {
 type ownerAll int
 
 func (o ownerAll) OwnerUid(int, string, int, string, int) int { return int(o) }
+
+// relayUDP ends a direct-exit UDP flow only when neither way has carried a
+// datagram for idle: traffic one way keeps the other way open too.
+func TestRelayUDPIdleCountsBothWays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directNet{conns: map[io.Closer]struct{}{}}
+		app, in := net.Pipe()
+		out, server := net.Pipe()
+		defer func() { _ = app.Close(); _ = server.Close() }()
+		start := time.Now()
+		var lasted time.Duration
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.relayUDP(in, out, directDNSIdle)
+			lasted = time.Since(start)
+		}()
+		pass := func(from, to net.Conn, msg string) {
+			t.Helper()
+			go func() { _, _ = from.Write([]byte(msg)) }()
+			b := make([]byte, 64)
+			n, err := to.Read(b)
+			if err != nil || string(b[:n]) != msg {
+				t.Fatalf("%q: got %q, %v", msg, b[:n], err)
+			}
+		}
+		time.Sleep(directDNSIdle * 8 / 10)
+		pass(app, server, "query")
+		time.Sleep(directDNSIdle * 8 / 10)
+		pass(server, app, "answer") // the app→server way has been quiet longer than idle
+		last := time.Since(start)
+		time.Sleep(directDNSIdle - time.Millisecond)
+		select {
+		case <-done:
+			t.Fatal("relay ended before it was idle")
+		default:
+		}
+		<-done
+		if want := last + directDNSIdle; lasted != want {
+			t.Fatalf("relay lasted %v, want %v", lasted, want)
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if len(d.conns) != 0 {
+			t.Fatalf("%d connections still tracked", len(d.conns))
+		}
+	})
+}

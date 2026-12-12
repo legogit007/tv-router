@@ -179,7 +179,7 @@ func tcpAt(t *testing.T, dst string, sport, dport uint16, flags byte, seq uint32
 	return b
 }
 
-func clientHello(t *testing.T, sni string) []byte {
+func clientHello(t testing.TB, sni string) []byte {
 	c, s := net.Pipe()
 	go func() {
 		cl := tls.Client(c, &tls.Config{ServerName: sni})

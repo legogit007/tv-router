@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -136,11 +137,19 @@ func TestSplitTraceChangesNothingAndOtherUIDs(t *testing.T) {
 }
 
 func TestSplitExpiresAndTurnsOff(t *testing.T) {
+	synctest.Test(t, testSplitExpiresAndTurnsOff)
+}
+
+func testSplitExpiresAndTurnsOff(t *testing.T) {
 	r, tn, h := labRouter(t, fullConf)
 	if err := r.SetSplit("uid=10001;mode=h2;minutes=1;hosts=vod.example"); err != nil {
 		t.Fatal(err)
 	}
-	r.ab.split.rule.Load().until = time.Now().UnixMilli() - 1 // as if a minute had passed
+	time.Sleep(time.Minute - time.Millisecond)
+	if !sendHello(t, r, tn, h, 43199, "vod.example", []string{"h2"}) {
+		t.Fatal("rule off before its minute was up")
+	}
+	time.Sleep(time.Millisecond)
 	if sendHello(t, r, tn, h, 43200, "vod.example", []string{"h2"}) {
 		t.Fatal("expired rule still refuses")
 	}

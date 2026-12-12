@@ -2,8 +2,6 @@ package filter
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/legogit007/tv-router/golib/internal/quictest"
 )
 
 func TestListMatch(t *testing.T) {
@@ -208,57 +208,14 @@ func TestQUICKeySchedule(t *testing.T) {
 	}
 }
 
-// sealInitial builds a protected client Initial holding the given CRYPTO
-// frames, following RFC 9001 5.3/5.4 (the inverse of ParseQUICInitial).
-func sealInitial(t testing.TB, dcid []byte, frames []byte) []byte {
-	secret, _ := hkdfExtract(dcid, saltV1)
-	client, _ := expandLabel(secret, "client in", 32)
-	key, _ := expandLabel(client, "quic key", 16)
-	iv, _ := expandLabel(client, "quic iv", 12)
-	hp, _ := expandLabel(client, "quic hp", 16)
-	for len(frames) < 1162 {
-		frames = append(frames, 0) // PADDING to the 1200-byte minimum
-	}
-	pn := uint32(2)
-	hdr := []byte{0xc3, 0, 0, 0, 1, byte(len(dcid))}
-	hdr = append(hdr, dcid...)
-	hdr = append(hdr, 0, 0) // SCID len 0, token len 0
-	plen := 4 + len(frames) + 16
-	hdr = append(hdr, 0x40|byte(plen>>8), byte(plen))
-	pnOff := len(hdr)
-	hdr = binary.BigEndian.AppendUint32(hdr, pn)
-	nonce := append([]byte(nil), iv...)
-	for i := range 4 {
-		nonce[11-i] ^= byte(pn >> (8 * i))
-	}
-	ab, _ := aes.NewCipher(key)
-	aead, _ := cipher.NewGCM(ab)
-	pkt := aead.Seal(append([]byte(nil), hdr...), nonce, frames, hdr)
-	hb, _ := aes.NewCipher(hp)
-	var mask [16]byte
-	hb.Encrypt(mask[:], pkt[pnOff+4:pnOff+20])
-	pkt[0] ^= mask[0] & 0x0f
-	for i := range 4 {
-		pkt[pnOff+i] ^= mask[1+i]
-	}
-	return pkt
-}
-
-func cryptoFrame(off int, data []byte) []byte {
-	f := []byte{0x06, 0x80, 0, 0, 0}
-	binary.BigEndian.PutUint32(f[1:], 0x80000000|uint32(off))
-	f = append(f, 0x40|byte(len(data)>>8), byte(len(data)))
-	return append(f, data...)
-}
-
 func TestQUICInitialSNI(t *testing.T) {
 	rec := realClientHello(t, "rr1.googlevideo.com")
 	hs := rec[5:] // strip the TLS record header: QUIC carries the bare handshake
 	dcid := []byte{1, 2, 3, 4, 5, 6, 7, 8}
 	// Chrome-style: split and reordered CRYPTO frames over two packets.
 	half := len(hs) / 2
-	p1 := sealInitial(t, dcid, append(append([]byte{0x01}, cryptoFrame(half, hs[half:])...), 0x01))
-	p2 := sealInitial(t, dcid, cryptoFrame(0, hs[:half]))
+	p1 := quictest.SealInitial(dcid, append(append([]byte{0x01}, quictest.CryptoFrame(half, hs[half:])...), 0x01))
+	p2 := quictest.SealInitial(dcid, quictest.CryptoFrame(0, hs[:half]))
 	parts := map[uint64][]byte{}
 	for _, p := range [][]byte{p1, p2} {
 		q, err := ParseQUICInitial(p)
@@ -274,20 +231,6 @@ func TestQUICInitialSNI(t *testing.T) {
 	p1[30] ^= 1 // corrupt: must fail authentication, not panic
 	if _, err := ParseQUICInitial(p1); err == nil {
 		t.Fatal("corrupt packet accepted")
-	}
-}
-
-func BenchmarkMatch(b *testing.B) {
-	var sb strings.Builder
-	for i := range 250000 {
-		sb.WriteString("host")
-		sb.WriteString(hex.EncodeToString([]byte{byte(i), byte(i >> 8), byte(i >> 16)}))
-		sb.WriteString(".example.com\n")
-	}
-	l, _, _, _ := ParseList(sb.String())
-	b.ResetTimer()
-	for b.Loop() {
-		l.Match("a.b.c.rr3---sn-abc.googlevideo.com")
 	}
 }
 

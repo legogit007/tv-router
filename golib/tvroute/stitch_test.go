@@ -3,6 +3,8 @@ package tvroute
 import (
 	"encoding/json"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 const appStitchRule = "uid=10001;mode=noh2;hosts=vod-origin-cdn.example"
@@ -70,6 +72,10 @@ func TestStitchRuleRefusesAdSessionOnlyAtAdsLevel(t *testing.T) {
 }
 
 func TestStitchGuardPausesAfterTooManyRefusals(t *testing.T) {
+	synctest.Test(t, testStitchGuardPausesAfterTooManyRefusals)
+}
+
+func testStitchGuardPausesAfterTooManyRefusals(t *testing.T) {
 	r, tn, h := labRouter(t, fullConf)
 	if err := r.SetStitchRules(appStitchRule); err != nil {
 		t.Fatal(err)
@@ -95,13 +101,35 @@ func TestStitchGuardPausesAfterTooManyRefusals(t *testing.T) {
 	if sendHello(t, r, tn, h, 44201, "vod-origin-cdn.example", adSession) {
 		t.Fatal("refused while paused")
 	}
-	// Once the pause has passed, the rule works again.
-	r.ab.stitch.mu.Lock()
-	r.ab.stitch.guard[10001].offUntil = 1
-	r.ab.stitch.mu.Unlock()
-	if !sendHello(t, r, tn, h, 44202, "vod-origin-cdn.example", adSession) {
+	// The pause lasts stitchPauseMs from the refusal that tripped it.
+	time.Sleep(stitchPauseMs*time.Millisecond - time.Millisecond)
+	if sendHello(t, r, tn, h, 44202, "vod-origin-cdn.example", adSession) {
+		t.Fatal("refused before the pause ended")
+	}
+	time.Sleep(time.Millisecond)
+	if !sendHello(t, r, tn, h, 44203, "vod-origin-cdn.example", adSession) {
 		t.Fatal("rule didn't come back after the pause")
 	}
+}
+
+// Refusals spread out wider than the guard's window never pause the rule.
+func TestStitchGuardWindowSlides(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, tn, h := labRouter(t, fullConf)
+		if err := r.SetStitchRules(appStitchRule); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetAppLevels("10001=2"); err != nil {
+			t.Fatal(err)
+		}
+		gap := stitchWindowMs * time.Millisecond / stitchMaxRefusals
+		for i := range 3 * stitchMaxRefusals {
+			if !sendHello(t, r, tn, h, uint16(44400+i), "vod-origin-cdn.example", adSession) {
+				t.Fatalf("refusal %d turned into a pass", i)
+			}
+			time.Sleep(gap)
+		}
+	})
 }
 
 func TestSetStitchRulesRejectsBadSpecs(t *testing.T) {
