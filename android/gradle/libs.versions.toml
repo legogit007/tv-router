@@ -16,7 +16,7 @@ agp = "9.5.3"
 # use this one entry. Not 2.5.0 yet: CodeQL's Kotlin extractor rejects it
 # ("supports versions below 2.4.30"), so the app's CodeQL analysis would
 # fail until a CodeQL release supports it.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # Baseline Profile Gradle plugin and Macrobenchmark are released together:
 # 1.5.0, the newest stable (androidx benchmark releases page, 2026-09-09).
 benchmark = "1.5.0"
