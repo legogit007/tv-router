@@ -16,6 +16,11 @@ android/local.properties
 android/app/libs/*.aar
 android/app/libs/*-sources.jar
 
+# Go test output (docs/building.md): coverage profiles and benchmark runs
+golib/coverage.out
+golib/old.txt
+golib/new.txt
+
 # Release artefacts and archives belong in GitHub Releases, not in git
 *.apk
 *.aab

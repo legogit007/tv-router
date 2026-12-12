@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/legogit007/tv-router/golib/internal/leakcheck"
 )
@@ -196,4 +198,41 @@ func TestErrorsHideTheKey(t *testing.T) {
 	if pc.Err == "" || strings.Contains(pc.Err, "secret-key-1") {
 		t.Fatalf("%q", pc.Err)
 	}
+}
+
+// A tunnel that takes the connection but never answers costs one timeout,
+// not four: the other services aren't asked once Cloudflare's trace fails.
+func TestSilentTunnelTimesOutOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var held []net.Conn
+		dialIP := func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+			c, s := net.Pipe() // s is never read: the request never gets anywhere
+			mu.Lock()
+			held = append(held, s)
+			mu.Unlock()
+			return c, nil
+		}
+		start := time.Now()
+		res := Check(t.Context(), DoHDial(dialIP), "")
+		if took := time.Since(start); took != timeout {
+			t.Errorf("check took %v, want one timeout (%v)", took, timeout)
+		}
+		if res.IP != "" || res.Sources[0].Err == "" {
+			t.Errorf("trace: %+v", res)
+		}
+		for _, s := range res.Sources[1:] {
+			if !strings.HasPrefix(s.Err, "not asked") {
+				t.Errorf("%s was asked: %q", s.Name, s.Err)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(held) != 1 {
+			t.Errorf("%d connections opened, want 1", len(held))
+		}
+		for _, s := range held {
+			_ = s.Close()
+		}
+	})
 }

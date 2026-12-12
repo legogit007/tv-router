@@ -36,6 +36,28 @@ cd golib && go vet ./... && go test -race -count=1 ./... && golangci-lint run
 cd golib && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
+CI also records test coverage (a per-package table in the job summary, and
+`coverage.out` as the `go-coverage` artifact). To see it locally:
+
+```bash
+cd golib && go test -race -count=1 -coverprofile=coverage.out ./... && go tool cover -func=coverage.out
+```
+
+Benchmarks cover the per-packet and per-connection paths (`filter`,
+`tvroute`). CI runs each once so they keep working; it doesn't compare
+speeds. To compare a change, run them 10 times before and after on an idle
+machine and compare with [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat):
+
+```bash
+cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > old.txt
+```
+
+Then make the change and run the same into `new.txt`:
+
+```bash
+cd golib && go test -run='^$' -bench=. -benchmem -count=10 ./filter ./tvroute > new.txt && go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce old.txt new.txt
+```
+
 Fuzz the parsers that read untrusted input (configs, DNS and the phone upload)
 before a release. All twelve fuzz targets also run for 5 minutes each every
 week in the [Fuzz workflow](../.github/workflows/fuzz.yml), which can be
